@@ -22,3 +22,9 @@
 [submodule "coroutines/picoro"]
 	path = coroutines/picoro
 	url = git@github.com:dgoffredo/picoro.git
+[submodule "coroutines/pico-sdk"]
+	path = coroutines/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "flash/pico-sdk"]
+	path = flash/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git

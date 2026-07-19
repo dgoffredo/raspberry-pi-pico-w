@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
 
-set(PICO_BOARD "pico_w" CACHE STRING "The particular Raspberry Pi Pico board")
-set(PICO_SDK_PATH "$ENV{HOME}/src/pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
+set(PICO_BOARD "pico2_w" CACHE STRING "The particular Raspberry Pi Pico board")
+set(PICO_SDK_PATH "./pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
 
 include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
 
@@ -22,8 +22,9 @@ set_source_files_properties(flash.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra")
 
 target_link_libraries(flash
+        hardware_flash
+        pico_flash
         pico_stdlib
-        # hardware_flash
         )
 
 # create map/bin/hex file etc.

@@ -228,7 +228,7 @@ picoro::Coroutine<void> monitor_scd4x(async_context_t *ctx) {
     // Data sheet says to wait for 1000 ms before issuing commands.
     // The program has been doing stuff for at least that long before now,
     // but might as well.
-    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1000));
+    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
 
     picoro::sensirion::SCD4x sensor{ctx};
     sensor.device.instance = instance;
@@ -436,7 +436,7 @@ picoro::Coroutine<void> networking(async_context_t *ctx) {
 picoro::Coroutine<void> coroutine_main(async_context_t *ctx) {
     co_await wait_for_usb_debug_attach(ctx, std::chrono::seconds(10));
     // Run the WiFi and server setup in the background.
-    auto server = networking(ctx);
+    // TODO broken for some reason: auto server = networking(ctx);
     // Loop forever reading sensor data.
     co_await monitor_scd4x(ctx);
 }
@@ -458,9 +458,9 @@ int main() {
     }
     // Watchdog is updated every second in `time_beacon`. If we miss five
     // updates, then watchdog will reset the board.
-    const uint32_t timeout_ms = 5000;
-    const bool pause_on_debug = true;
-    watchdog_enable(timeout_ms, pause_on_debug);
+    // TODO: nah: const uint32_t timeout_ms = 5000;
+    // TODO: nah: const bool pause_on_debug = true;
+    // TODO: nah: watchdog_enable(timeout_ms, pause_on_debug);
 
     async_context_poll_t context = {};
     bool succeeded = async_context_poll_init_with_defaults(&context);
@@ -479,7 +479,7 @@ int main() {
         return 1;
     }
 
-    run_event_loop(ctx, coroutine_main(ctx), time_beacon(ctx));
+    run_event_loop(ctx, coroutine_main(ctx)/*, time_beacon(ctx)*/);
 
     // unreachable
     cyw43_arch_deinit();
