@@ -1,0 +1,173 @@
+#pragma once
+
+/*!
+ * @file Adafruit_EPD.h
+ *
+ * This is a library for our EPD displays based on EPD drivers.
+ * Designed specifically to work with Adafruit EPD displays.
+ *
+ * These displays use SPI to communicate, 4 or 5 pins are required to
+ * interface
+ *
+ * Adafruit invests time and resources providing this open source code,
+ * please support Adafruit and open-source hardware by purchasing
+ * products from Adafruit!
+ *
+ * Written by Dean Miller for Adafruit Industries.
+ *
+ * BSD license, all text here must be included in any redistribution.
+ *
+ */
+
+// #define EPD_DEBUG
+
+#include <adafruit/Adafruit_GFX.h>
+
+/**************************************************************************/
+/*!
+    @brief available EPD colors
+*/
+/**************************************************************************/
+enum {
+  EPD_WHITE,  ///< white color
+  EPD_BLACK,  ///< black color
+  EPD_RED,    ///< red color
+  EPD_GRAY,   ///< gray color ('red' on grayscale)
+  EPD_DARK,   ///< darker color
+  EPD_LIGHT,  ///< lighter color
+  EPD_YELLOW, ///< fourth color on some displays
+  EPD_NUM_COLORS
+};
+
+typedef enum {
+  THINKINK_STANDARD = 0, // 99% of panels use this setup!
+  THINKINK_UC8179 = 1,   // .... except for UC8179?
+} thinkink_sramentrymode_t;
+
+typedef enum {
+  THINKINK_MONO,
+  THINKINK_TRICOLOR,
+  THINKINK_GRAYSCALE4,
+  THINKINK_MONO_PARTIAL,
+  THINKINK_QUADCOLOR,
+} thinkinkmode_t;
+
+/**************************************************************************/
+/*!
+    @brief  Class for interfacing with Adafruit EPD display breakouts.
+*/
+/**************************************************************************/
+class Adafruit_EPD : public Adafruit_GFX {
+ public:
+  Adafruit_EPD(int width, int height, int16_t DC, int16_t RST, int16_t CS,
+               int16_t BUSY = -1, SPIClass* spi = &SPI);
+  ~Adafruit_EPD();
+
+  void begin(bool reset = true);
+  void drawPixel(int16_t x, int16_t y, uint16_t color) override;
+  void clearBuffer();
+  void clearDisplay();
+  void setBlackBuffer(int8_t index, bool inverted);
+  void setColorBuffer(int8_t index, bool inverted);
+  void display(bool sleep = false);
+
+  thinkinkmode_t getMode() {
+    return inkmode;
+  }
+
+ protected:
+  void writeRAMFramebufferToEPD(uint8_t* buffer, uint32_t buffer_size,
+                                uint8_t EPDlocation, bool invertdata = false);
+
+  /**************************************************************************/
+  /*!
+    @brief Send the specific command to start writing to EPD display RAM
+    @param index The index for which buffer to write (0 or 1 or tri-color
+    displays) Ignored for monochrome displays.
+    @returns The byte that is read from SPI at the same time as sending the
+    command
+  */
+  /**************************************************************************/
+  virtual uint8_t writeRAMCommand(uint8_t index) = 0;
+
+  /**************************************************************************/
+  /*!
+    @brief Some displays require setting the RAM address pointer
+    @param x X address counter value
+    @param y Y address counter value
+  */
+  /**************************************************************************/
+  virtual void setRAMAddress(uint16_t x, uint16_t y) = 0;
+
+  virtual void busy_wait() = 0;
+
+  /**************************************************************************/
+  /*!
+    @brief start up the display
+  */
+  /**************************************************************************/
+  virtual void powerUp() = 0;
+
+  /**************************************************************************/
+  /*!
+    @brief signal the display to update
+  */
+  /**************************************************************************/
+  virtual void update() = 0;
+
+  /**************************************************************************/
+  /*!
+    @brief wind down the display
+  */
+  /**************************************************************************/
+  virtual void powerDown() = 0;
+  void hardwareReset();
+
+  int16_t _dc_pin,                    ///< data/command pin
+      _reset_pin,                     ///< reset pin
+      _cs_pin,                        ///< chip select pin
+      _busy_pin;                      ///< busy pin
+  Adafruit_SPIDevice* spi_dev = NULL; ///< SPI object
+
+  const uint8_t* _epd_init_code = NULL;
+  const uint8_t* _epd_lut_code = NULL;
+  const uint8_t* _epd_partial_init_code = NULL;
+  const uint8_t* _epd_partial_lut_code = NULL;
+
+  uint16_t default_refresh_delay = 15000;
+
+  bool blackInverted; ///< is black channel inverted
+  bool colorInverted; ///< is red channel inverted
+
+  uint8_t layer_colors[EPD_NUM_COLORS];
+
+  uint32_t buffer1_size; ///< size of the primary buffer
+  uint32_t buffer2_size; ///< size of the secondary buffer
+  uint8_t* buffer1; ///< the pointer to the primary buffer if using on-chip ram
+  uint8_t*
+      buffer2; ///< the pointer to the secondary buffer if using on-chip ram
+  uint8_t*
+      color_buffer; ///< the pointer to the color buffer if using on-chip ram
+  uint8_t*
+      black_buffer; ///< the pointer to the black buffer if using on-chip ram
+
+  void EPD_commandList(const uint8_t* init_code);
+  void EPD_command(uint8_t c, const uint8_t* buf, uint16_t len);
+  uint8_t EPD_command(uint8_t c, bool end = true);
+  void EPD_data(const uint8_t* buf, uint16_t len);
+  void EPD_data(uint8_t data);
+
+  uint8_t SPItransfer(uint8_t c);
+
+  thinkinkmode_t inkmode; // Ink mode passed to begin()
+
+#if defined(BUSIO_USE_FAST_PINIO)
+  BusIO_PortReg *csPort, *dcPort;
+  BusIO_PortMask csPinMask, dcPinMask;
+#endif
+
+  void csLow();
+  void csHigh();
+  void dcHigh();
+  void dcLow();
+};
