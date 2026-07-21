@@ -1,4 +1,9 @@
-#include <adafruit/drivers/Adafruit_SSD1680.h>
+#include <adafruit/drivers/SSD1680.h>
+#include <adafruit/HAL.h>
+
+#include <cstdlib>
+
+namespace adafruit {
 
 #define EPD_RAM_BW 0x10
 #define EPD_RAM_RED 0x13
@@ -104,56 +109,24 @@ const uint8_t ssd1680_fpc7519_init_code[] {
     @param SRCS the SRAM chip select pin to use
     @param MISO the MISO pin to use
     @param BUSY the busy pin to use
+  EPD(int width, int height, int16_t DC, int16_t RST, int16_t CS, int16_t BUSY);
 */
 /**************************************************************************/
-Adafruit_SSD1680::Adafruit_SSD1680(int width, int height, int16_t SID,
-                                   int16_t SCLK, int16_t DC, int16_t RST,
-                                   int16_t CS, int16_t SRCS, int16_t MISO,
-                                   int16_t BUSY)
-    : Adafruit_EPD(width, height, SID, SCLK, DC, RST, CS, SRCS, MISO, BUSY) {
+SSD1680::SSD1680(int width, int height)
+    : EPD(width, height) {
   _init();
 }
 
-// constructor for hardware SPI - we indicate DataCommand, ChipSelect, Reset
+void SSD1680::_init() {
+  // Round the height up to a multiple of 8.
+  const auto h = height() % 8 == 0 ? height() : height() + 8 - (height() % 8);
+  const auto w = width();
 
-/**************************************************************************/
-/*!
-    @brief constructor if using on-chip RAM and hardware SPI
-    @param width the width of the display in pixels
-    @param height the height of the display in pixels
-    @param DC the data/command pin to use
-    @param RST the reset pin to use
-    @param CS the chip select pin to use
-    @param SRCS the SRAM chip select pin to use
-    @param BUSY the busy pin to use
-*/
-/**************************************************************************/
-Adafruit_SSD1680::Adafruit_SSD1680(int width, int height, int16_t DC,
-                                   int16_t RST, int16_t CS, int16_t SRCS,
-                                   int16_t BUSY, SPIClass* spi)
-    : Adafruit_EPD(width, height, DC, RST, CS, SRCS, BUSY, spi) {
-  _init();
-}
-
-void Adafruit_SSD1680::_init() {
-  if ((height % 8) != 0) {
-    height += 8 - (height % 8);
-  }
-
-  buffer1_size = ((uint32_t)width * (uint32_t)height) / 8;
+  buffer1_size = ((uint32_t)w * (uint32_t)h) / 8;
   buffer2_size = buffer1_size;
 
-  if (SRCS >= 0) {
-    use_sram = true;
-    buffer1_addr = 0;
-    buffer2_addr = buffer1_size;
-    buffer1 = buffer2 = NULL;
-  } else {
-    buffer1 = (uint8_t*)malloc(buffer1_size);
-    buffer2 = (uint8_t*)malloc(buffer2_size);
-  }
-
-  singleByteTxns = true;
+  buffer1 = (uint8_t*)std::malloc(buffer1_size);
+  buffer2 = (uint8_t*)std::malloc(buffer2_size);
 }
 
 /**************************************************************************/
@@ -161,7 +134,7 @@ void Adafruit_SSD1680::_init() {
     @brief wait for busy signal to end
 */
 /**************************************************************************/
-void Adafruit_SSD1680::busy_wait(void) {
+void SSD1680::busy_wait(void) {
   if (_busy_pin >= 0) {
     while (digitalRead(_busy_pin)) { // wait for busy low
       delay(10);
@@ -177,8 +150,8 @@ void Adafruit_SSD1680::busy_wait(void) {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void Adafruit_SSD1680::begin(bool reset) {
-  Adafruit_EPD::begin(reset);
+void SSD1680::begin(bool reset) {
+  EPD::begin(reset);
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to un inverted
   powerDown();
@@ -189,7 +162,7 @@ void Adafruit_SSD1680::begin(bool reset) {
     @brief signal the display to update
 */
 /**************************************************************************/
-void Adafruit_SSD1680::update() {
+void SSD1680::update() {
   uint8_t buf[1];
 
   buf[0] = _display_update_val; // varies for mono vs gray4 mode
@@ -207,7 +180,7 @@ void Adafruit_SSD1680::update() {
     @brief start up the display
 */
 /**************************************************************************/
-void Adafruit_SSD1680::powerUp() {
+void SSD1680::powerUp() {
   uint8_t buf[5];
 
   hardwareReset();
@@ -261,7 +234,7 @@ void Adafruit_SSD1680::powerUp() {
     @brief wind down the display
 */
 /**************************************************************************/
-void Adafruit_SSD1680::powerDown() {
+void SSD1680::powerDown() {
   uint8_t buf[1];
   // Only deep sleep if we can get out of it
   if (_reset_pin >= 0) {
@@ -284,7 +257,7 @@ void Adafruit_SSD1680::powerDown() {
    command
 */
 /**************************************************************************/
-uint8_t Adafruit_SSD1680::writeRAMCommand(uint8_t index) {
+uint8_t SSD1680::writeRAMCommand(uint8_t index) {
   if (index == 0) {
     return EPD_command(SSD1680_WRITE_RAM1, false);
   }
@@ -301,7 +274,7 @@ uint8_t Adafruit_SSD1680::writeRAMCommand(uint8_t index) {
     @param y Y address counter value
 */
 /**************************************************************************/
-void Adafruit_SSD1680::setRAMAddress(uint16_t x, uint16_t y) {
+void SSD1680::setRAMAddress(uint16_t x, uint16_t y) {
   (void)x;
   (void)y;
 
@@ -316,3 +289,5 @@ void Adafruit_SSD1680::setRAMAddress(uint16_t x, uint16_t y) {
   buf[1] = 0;
   EPD_command(SSD1680_SET_RAMYCOUNT, buf, 2);
 }
+
+}  // namespace adafruit

@@ -1,5 +1,5 @@
 /*!
- * @file Adafruit_EPD.cpp
+ * @file EPD.cpp
  *
  * @mainpage Adafruit EPD driver
  *
@@ -19,7 +19,7 @@
  * @section dependencies Dependencies
  *
  * This library depends on <a
- * href="https://github.com/adafruit/Adafruit-GFX-Library"> Adafruit_GFX</a>
+ * href="https://github.com/adafruit/Adafruit-GFX-Library"> GFX</a>
  * being present on your system. Please make sure you have installed the latest
  * version before using this library.
  *
@@ -33,10 +33,18 @@
  *
  */
 
-#include <adafruit/Adafruit_EPD.h>
-#include <stdlib.h>
+#include <adafruit/EPD.h>
+#include <adafruit/HAL.h>
 
+#include <hardware/spi.h>
+#include <pico/stdlib.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <utility>
+
+namespace adafruit {
 
 // constructor for hardware SPI - we indicate DataCommand, ChipSelect, Reset
 /**************************************************************************/
@@ -48,22 +56,53 @@
     @param RST the reset pin to use
     @param CS the chip select pin to use
     @param BUSY the busy pin to use
-    @param spi the SPI bus to use
 */
 /**************************************************************************/
-Adafruit_EPD::Adafruit_EPD(int width, int height, int16_t DC, int16_t RST,
-                           int16_t CS, int16_t BUSY, SPIClass* spi)
-    : Adafruit_GFX(width, height) {
-  _cs_pin = CS;
-  _reset_pin = RST;
-  _dc_pin = DC;
-  _busy_pin = BUSY;
+EPD::EPD(int width, int height)
+    : GFX(width, height), _spi(spi0) {
+    // See <https://learn.adafruit.com/adafruit-eink-display-breakouts/pinouts#eink-breakout-friend-3031132>.
+    // Remember that these are the GP pin numbers, not the physical pin numbers.
+    constexpr unsigned pin_CS = 1; // SPI0 CSn GP1
+    constexpr unsigned pin_SCK = 2; // SPI0 SCK GP2
+    constexpr unsigned pin_MOSI = 3; // SPI0 TX GP3
+    constexpr unsigned pin_ECS = 4; // GP4 (not using the SPI mode)
+    constexpr unsigned pin_DC = 5; // GP5 (not using the SPI mode)
+    constexpr unsigned pin_RST = 6; // GP6 (not using the SPI mode)
+    constexpr unsigned pin_BUSY = 7; // GP7 (not using the SPI mode)
+    // pin_MISO would be the RX pin (e.g. SPI0 RX GP0), but we're not using it.
 
-  spi_dev = new Adafruit_SPIDevice(CS,
-                                   4000000,               // frequency
-                                   SPI_BITORDER_MSBFIRST, // bit order
-                                   SPI_MODE0,             // data mode
-                                   spi);
+  _cs_pin = pin_ECS;
+  _reset_pin = pin_RST;
+  _dc_pin = pin_DC;
+  _busy_pin = pin_BUSY;
+
+    unsigned baudrate = 4000000;
+    spi_init(_spi, baudrate);
+    // mode zero
+    spi_set_format(_spi, 8, SPI_CPOL_0, SPI_CPHA_0, SPI_MSB_FIRST);
+
+    gpio_set_function(pin_CS,   GPIO_FUNC_SPI);
+    gpio_set_function(pin_SCK,  GPIO_FUNC_SPI);
+    gpio_set_function(pin_MOSI, GPIO_FUNC_SPI);
+
+    // ECS: chip select, idle deasserted (HIGH).
+    gpio_init(pin_ECS);
+    gpio_put(pin_ECS, 1);
+    gpio_set_dir(pin_ECS, GPIO_OUT);
+
+    // D/C: default to data (HIGH); each transfer sets the level it needs.
+    gpio_init(pin_DC);
+    gpio_put(pin_DC, 1);
+    gpio_set_dir(pin_DC, GPIO_OUT);
+
+    // RST: active LOW, so idle HIGH (not held in reset).
+    gpio_init(pin_RST);
+    gpio_put(pin_RST, 1);
+    gpio_set_dir(pin_RST, GPIO_OUT);
+
+    // BUSY: input from the display (HIGH = busy), push-pull driven, no pull.
+    gpio_init(pin_BUSY);
+    gpio_set_dir(pin_BUSY, GPIO_IN);
 
   buffer1_size = buffer2_size = 0;
   buffer1 = buffer2 = color_buffer = black_buffer = NULL;
@@ -74,13 +113,13 @@ Adafruit_EPD::Adafruit_EPD(int width, int height, int16_t DC, int16_t RST,
     @brief default destructor
 */
 /**************************************************************************/
-Adafruit_EPD::~Adafruit_EPD() {
+EPD::~EPD() {
   if (buffer1 != NULL) {
-    free(buffer1);
+    std::free(buffer1);
     buffer1 = NULL;
   }
   if (buffer2 != NULL) {
-    free(buffer2);
+    std::free(buffer2);
     buffer2 = NULL;
   }
 }
@@ -91,7 +130,7 @@ Adafruit_EPD::~Adafruit_EPD() {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void Adafruit_EPD::begin(bool reset) {
+void EPD::begin(bool reset) {
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to not inverted
 
@@ -104,14 +143,16 @@ void Adafruit_EPD::begin(bool reset) {
 
   // Serial.println("set pins");
   // set pin directions
-  pinMode(_dc_pin, OUTPUT);
-  pinMode(_cs_pin, OUTPUT);
+  // TODO: already did that
+  // pinMode(_dc_pin, OUTPUT);
+  // pinMode(_cs_pin, OUTPUT);
 
   csHigh();
 
-  if (!spi_dev->begin()) {
-    return;
-  }
+  // TODO: used to be:
+  // if (!spi_dev->begin()) {
+  //   return;
+  // }
 
   // Serial.println("hard reset");
   if (reset) {
@@ -119,9 +160,10 @@ void Adafruit_EPD::begin(bool reset) {
   }
 
   // Serial.println("busy");
-  if (_busy_pin >= 0) {
-    pinMode(_busy_pin, INPUT);
-  }
+  // TODO: already did that
+  // if (_busy_pin >= 0) {
+  //   pinMode(_busy_pin, INPUT);
+  // }
   // Serial.println("done!");
 }
 
@@ -130,14 +172,14 @@ void Adafruit_EPD::begin(bool reset) {
     @brief reset Perform a hardware reset
 */
 /**************************************************************************/
-void Adafruit_EPD::hardwareReset() {
+void EPD::hardwareReset() {
   if (_reset_pin >= 0) {
-    pinMode(_reset_pin, OUTPUT);
-    digitalWrite(_reset_pin, HIGH);
+    // TODO: redundant: pinMode(_reset_pin, OUTPUT);
+    digitalWrite(_reset_pin, 1);
     delay(10);
-    digitalWrite(_reset_pin, LOW);
+    digitalWrite(_reset_pin, 0);
     delay(10);
-    digitalWrite(_reset_pin, HIGH);
+    digitalWrite(_reset_pin, 1);
     delay(10);
   }
 }
@@ -150,9 +192,11 @@ void Adafruit_EPD::hardwareReset() {
         @param color the color of the pixel
 */
 /**************************************************************************/
-void Adafruit_EPD::drawPixel(int16_t x, int16_t y, uint16_t color) {
+void EPD::drawPixel(int16_t x, int16_t y, uint16_t color) {
+  // std::printf("%s:%d EPD::drawPixel(%d, %d, %d)\n", __FILE__, __LINE__, int(x), int(y), int(color)); stdio_flush();
   if ((x < 0) || (x >= width()) || (y < 0) || (y >= height()))
     return;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
 
   uint8_t *black_pBuf, *color_pBuf;
   // Serial.printf("(%d, %d) -> ", x, y);
@@ -160,14 +204,17 @@ void Adafruit_EPD::drawPixel(int16_t x, int16_t y, uint16_t color) {
   // check rotation, move pixel around if necessary
   switch (getRotation()) {
     case 1:
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
       std::swap(x, y);
       x = WIDTH - x - 1;
       break;
     case 2:
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
       x = WIDTH - x - 1;
       y = HEIGHT - y - 1;
       break;
     case 3:
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
       std::swap(x, y);
       y = HEIGHT - y - 1;
       break;
@@ -175,41 +222,54 @@ void Adafruit_EPD::drawPixel(int16_t x, int16_t y, uint16_t color) {
 
   // deal with non-8-bit heights
   uint16_t _HEIGHT = HEIGHT;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
   if (_HEIGHT % 8 != 0) {
+    // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
     _HEIGHT += 8 - (_HEIGHT % 8);
   }
   // Serial.printf("(%d, %d) : ", x, y);
 
   uint16_t addr;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
   addr = ((uint32_t)(WIDTH - 1 - x) * (uint32_t)_HEIGHT + y) / 8;
-  uint8_t black_c, color_c;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
   // Serial.printf("0x%0x\n\r",addr);
 
   color_pBuf = color_buffer + addr;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
   black_pBuf = black_buffer + addr;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
 
   bool color_bit, black_bit;
 
   black_bit = layer_colors[color] & 0x1;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
   color_bit = layer_colors[color] & 0x2;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
 
   uint8_t bit_idx;
   bit_idx = y;
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
 
   if ((color_bit && colorInverted) || (!color_bit && !colorInverted)) {
+    // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
     *color_pBuf &= ~(1 << (7 - bit_idx % 8));
   } else {
+    // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
     *color_pBuf |= (1 << (7 - bit_idx % 8));
   }
 
   if ((black_bit && blackInverted) || (!black_bit && !blackInverted)) {
+    // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
     *black_pBuf &= ~(1 << (7 - bit_idx % 8));
   } else {
+    // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
     *black_pBuf |= (1 << (7 - bit_idx % 8));
   }
+  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
 }
 
-void Adafruit_EPD::writeRAMFramebufferToEPD(uint8_t* framebuffer,
+void EPD::writeRAMFramebufferToEPD(uint8_t* framebuffer,
                                             uint32_t framebuffer_size,
                                             uint8_t EPDlocation,
                                             bool invertdata) {
@@ -241,7 +301,7 @@ void Adafruit_EPD::writeRAMFramebufferToEPD(uint8_t* framebuffer,
     @brief Transfer the data stored in the buffer(s) to the display
 */
 /**************************************************************************/
-void Adafruit_EPD::display(bool sleep) {
+void EPD::display(bool sleep) {
 #ifdef EPD_DEBUG
   Serial.println("  Powering Up");
 #endif
@@ -290,7 +350,7 @@ void Adafruit_EPD::display(bool sleep) {
     @param inverted Whether to invert the logical value
 */
 /**************************************************************************/
-void Adafruit_EPD::setBlackBuffer(int8_t index, bool inverted) {
+void EPD::setBlackBuffer(int8_t index, bool inverted) {
   if (index == 0) {
     black_buffer = buffer1;
   }
@@ -307,7 +367,7 @@ void Adafruit_EPD::setBlackBuffer(int8_t index, bool inverted) {
     @param inverted Whether to invert the logical value
 */
 /**************************************************************************/
-void Adafruit_EPD::setColorBuffer(int8_t index, bool inverted) {
+void EPD::setColorBuffer(int8_t index, bool inverted) {
   if (index == 0) {
     color_buffer = buffer1;
   }
@@ -322,19 +382,19 @@ void Adafruit_EPD::setColorBuffer(int8_t index, bool inverted) {
     @brief clear all data buffers
 */
 /**************************************************************************/
-void Adafruit_EPD::clearBuffer() {
+void EPD::clearBuffer() {
   if (black_buffer) {
     if (blackInverted) {
-      memset(black_buffer, 0xFF, buffer1_size);
+      std::memset(black_buffer, 0xFF, buffer1_size);
     } else {
-      memset(black_buffer, 0x00, buffer1_size);
+      std::memset(black_buffer, 0x00, buffer1_size);
     }
   }
   if (color_buffer) {
     if (colorInverted) {
-      memset(color_buffer, 0xFF, buffer2_size);
+      std::memset(color_buffer, 0xFF, buffer2_size);
     } else {
-      memset(color_buffer, 0x00, buffer2_size);
+      std::memset(color_buffer, 0x00, buffer2_size);
     }
   }
 }
@@ -344,7 +404,7 @@ void Adafruit_EPD::clearBuffer() {
     @brief clear the display twice to remove any spooky ghost images
 */
 /**************************************************************************/
-void Adafruit_EPD::clearDisplay() {
+void EPD::clearDisplay() {
   clearBuffer();
   display();
   delay(100);
@@ -355,7 +415,7 @@ void Adafruit_EPD::clearDisplay() {
 /*!
  */
 /**************************************************************************/
-void Adafruit_EPD::EPD_commandList(const uint8_t* init_code) {
+void EPD::EPD_commandList(const uint8_t* init_code) {
   uint8_t buf[250];
 
   while (init_code[0] != 0xFE) {
@@ -369,7 +429,7 @@ void Adafruit_EPD::EPD_commandList(const uint8_t* init_code) {
       continue;
     }
     if (num_args > sizeof(buf)) {
-      Serial.println(F("ERROR - buf not large enough!"));
+      std::printf("ERROR - buf not large enough!\n");
       while (1)
         delay(10);
     }
@@ -390,7 +450,7 @@ void Adafruit_EPD::EPD_commandList(const uint8_t* init_code) {
     @param len the length of the data buffer
 */
 /**************************************************************************/
-void Adafruit_EPD::EPD_command(uint8_t c, const uint8_t* buf, uint16_t len) {
+void EPD::EPD_command(uint8_t c, const uint8_t* buf, uint16_t len) {
   EPD_command(c, false);
   EPD_data(buf, len);
 }
@@ -404,7 +464,7 @@ void Adafruit_EPD::EPD_command(uint8_t c, const uint8_t* buf, uint16_t len) {
     @returns the data byte read over the SPI bus
 */
 /**************************************************************************/
-uint8_t Adafruit_EPD::EPD_command(uint8_t c, bool end) {
+uint8_t EPD::EPD_command(uint8_t c, bool end) {
   // SPI
   csHigh();
   dcLow();
@@ -430,7 +490,7 @@ uint8_t Adafruit_EPD::EPD_command(uint8_t c, bool end) {
     @param len the length of the data buffer
 */
 /**************************************************************************/
-void Adafruit_EPD::EPD_data(const uint8_t* buf, uint16_t len) {
+void EPD::EPD_data(const uint8_t* buf, uint16_t len) {
   // SPI
   dcHigh();
 
@@ -459,7 +519,7 @@ void Adafruit_EPD::EPD_data(const uint8_t* buf, uint16_t len) {
     @param data the data byte to send
 */
 /**************************************************************************/
-void Adafruit_EPD::EPD_data(uint8_t data) {
+void EPD::EPD_data(uint8_t data) {
   // SPI
   csHigh();
   dcHigh();
@@ -482,9 +542,12 @@ void Adafruit_EPD::EPD_data(uint8_t data) {
     @returns the data byte read
 */
 /**************************************************************************/
-uint8_t Adafruit_EPD::SPItransfer(uint8_t d) {
+uint8_t EPD::SPItransfer(uint8_t d) {
   // Serial.print("-> 0x"); Serial.println((byte)d, HEX);
-  return spi_dev->transfer(d);
+  // TODO: was: return spi_dev->transfer(d);
+  uint8_t rx;
+  (void) spi_write_read_blocking(_spi, &d, &rx, 1);
+  return rx;
 }
 
 /**************************************************************************/
@@ -492,8 +555,8 @@ uint8_t Adafruit_EPD::SPItransfer(uint8_t d) {
     @brief set chip select pin high
 */
 /**************************************************************************/
-void Adafruit_EPD::csHigh() {
-  digitalWrite(_cs_pin, HIGH);
+void EPD::csHigh() {
+  digitalWrite(_cs_pin, 1);
 }
 
 /**************************************************************************/
@@ -501,8 +564,8 @@ void Adafruit_EPD::csHigh() {
     @brief set chip select pin low
 */
 /**************************************************************************/
-void Adafruit_EPD::csLow() {
-  digitalWrite(_cs_pin, LOW);
+void EPD::csLow() {
+  digitalWrite(_cs_pin, 0);
 }
 
 /**************************************************************************/
@@ -510,8 +573,8 @@ void Adafruit_EPD::csLow() {
     @brief set data/command pin high
 */
 /**************************************************************************/
-void Adafruit_EPD::dcHigh() {
-  digitalWrite(_dc_pin, HIGH);
+void EPD::dcHigh() {
+  digitalWrite(_dc_pin, 1);
 }
 
 /**************************************************************************/
@@ -519,6 +582,8 @@ void Adafruit_EPD::dcHigh() {
     @brief set data/command pin low
 */
 /**************************************************************************/
-void Adafruit_EPD::dcLow() {
-  digitalWrite(_dc_pin, LOW);
+void EPD::dcLow() {
+  digitalWrite(_dc_pin, 0);
 }
+
+}  // namespace adafruit

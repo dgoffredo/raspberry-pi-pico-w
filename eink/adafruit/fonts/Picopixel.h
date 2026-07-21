@@ -1,6 +1,8 @@
 #pragma once
 #include <adafruit/gfxfont.h>
 
+namespace adafruit {
+
 // Picopixel by Sebastian Weber.  A tiny font
 // with all characters within a 6 pixel height.
 
@@ -121,3 +123,5 @@ GFXfont Picopixel  = {(uint8_t *)PicopixelBitmaps,
                                    (GFXglyph *)PicopixelGlyphs, 0x20, 0x7E, 7};
 
 // Approx. 852 bytes
+
+}  // namespace adafruit

@@ -5,13 +5,15 @@
 #include <string_view>
 #include <stdint.h>
 
+namespace adafruit {
+
 /// A generic graphics superclass that can handle all sorts of drawing. At a
 /// minimum you can subclass and provide drawPixel(). At a maximum you can do a
 /// ton of overriding to optimize. Used for any/all Adafruit displays!
-class Adafruit_GFX {
+class GFX {
 
 public:
-  Adafruit_GFX(int16_t w, int16_t h); // Constructor
+  GFX(int16_t w, int16_t h); // Constructor
 
   /**********************************************************************/
   /*!
@@ -59,7 +61,7 @@ public:
   virtual void drawRect(int16_t x, int16_t y, int16_t w, int16_t h,
                         uint16_t color);
 
-  // These exist only with Adafruit_GFX (no subclass overrides)
+  // These exist only with GFX (no subclass overrides)
   void drawCircle(int16_t x0, int16_t y0, int16_t r, uint16_t color);
   void drawCircleHelper(int16_t x0, int16_t y0, int16_t r, uint8_t cornername,
                         uint16_t color);
@@ -243,23 +245,23 @@ protected:
 };
 
 /// A simple drawn button UI element
-class Adafruit_GFX_Button {
+class GFX_Button {
 
 public:
-  Adafruit_GFX_Button();
+  GFX_Button();
   // "Classic" initButton() uses center & size
-  void initButton(Adafruit_GFX *gfx, int16_t x, int16_t y, uint16_t w,
+  void initButton(GFX *gfx, int16_t x, int16_t y, uint16_t w,
                   uint16_t h, uint16_t outline, uint16_t fill,
                   uint16_t textcolor, char *label, uint8_t textsize);
-  void initButton(Adafruit_GFX *gfx, int16_t x, int16_t y, uint16_t w,
+  void initButton(GFX *gfx, int16_t x, int16_t y, uint16_t w,
                   uint16_t h, uint16_t outline, uint16_t fill,
                   uint16_t textcolor, char *label, uint8_t textsize_x,
                   uint8_t textsize_y);
   // New/alt initButton() uses upper-left corner & size
-  void initButtonUL(Adafruit_GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
+  void initButtonUL(GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
                     uint16_t h, uint16_t outline, uint16_t fill,
                     uint16_t textcolor, char *label, uint8_t textsize);
-  void initButtonUL(Adafruit_GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
+  void initButtonUL(GFX *gfx, int16_t x1, int16_t y1, uint16_t w,
                     uint16_t h, uint16_t outline, uint16_t fill,
                     uint16_t textcolor, char *label, uint8_t textsize_x,
                     uint8_t textsize_y);
@@ -289,7 +291,7 @@ public:
   bool isPressed() { return currstate; };
 
 private:
-  Adafruit_GFX *_gfx;
+  GFX *_gfx;
   int16_t _x1, _y1; // Coordinates of top-left corner
   uint16_t _w, _h;
   uint8_t _textsize_x;
@@ -301,7 +303,7 @@ private:
 };
 
 /// A GFX 1-bit canvas context for graphics
-class GFXcanvas1 : public Adafruit_GFX {
+class GFXcanvas1 : public GFX {
 public:
   GFXcanvas1(uint16_t w, uint16_t h, bool allocate_buffer = true);
   ~GFXcanvas1();
@@ -334,7 +336,7 @@ private:
 };
 
 /// A GFX 8-bit canvas context for graphics
-class GFXcanvas8 : public Adafruit_GFX {
+class GFXcanvas8 : public GFX {
 public:
   GFXcanvas8(uint16_t w, uint16_t h, bool allocate_buffer = true);
   ~GFXcanvas8();
@@ -361,7 +363,7 @@ protected:
 };
 
 ///  A GFX 16-bit canvas context for graphics
-class GFXcanvas16 : public Adafruit_GFX {
+class GFXcanvas16 : public GFX {
 public:
   GFXcanvas16(uint16_t w, uint16_t h, bool allocate_buffer = true);
   ~GFXcanvas16();
@@ -388,3 +390,5 @@ protected:
                      ///< nothing
 };
 
+
+}  // namespace adafruit

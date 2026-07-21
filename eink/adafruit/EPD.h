@@ -1,7 +1,7 @@
 #pragma once
 
 /*!
- * @file Adafruit_EPD.h
+ * @file EPD.h
  *
  * This is a library for our EPD displays based on EPD drivers.
  * Designed specifically to work with Adafruit EPD displays.
@@ -21,7 +21,11 @@
 
 // #define EPD_DEBUG
 
-#include <adafruit/Adafruit_GFX.h>
+#include <adafruit/GFX.h>
+
+#include <hardware/spi.h>
+
+namespace adafruit {
 
 /**************************************************************************/
 /*!
@@ -57,11 +61,10 @@ typedef enum {
     @brief  Class for interfacing with Adafruit EPD display breakouts.
 */
 /**************************************************************************/
-class Adafruit_EPD : public Adafruit_GFX {
+class EPD : public GFX {
  public:
-  Adafruit_EPD(int width, int height, int16_t DC, int16_t RST, int16_t CS,
-               int16_t BUSY = -1, SPIClass* spi = &SPI);
-  ~Adafruit_EPD();
+  EPD(int width, int height);
+  ~EPD();
 
   void begin(bool reset = true);
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
@@ -123,11 +126,12 @@ class Adafruit_EPD : public Adafruit_GFX {
   virtual void powerDown() = 0;
   void hardwareReset();
 
+  spi_inst_t * _spi;
+
   int16_t _dc_pin,                    ///< data/command pin
       _reset_pin,                     ///< reset pin
       _cs_pin,                        ///< chip select pin
       _busy_pin;                      ///< busy pin
-  Adafruit_SPIDevice* spi_dev = NULL; ///< SPI object
 
   const uint8_t* _epd_init_code = NULL;
   const uint8_t* _epd_lut_code = NULL;
@@ -171,3 +175,5 @@ class Adafruit_EPD : public Adafruit_GFX {
   void dcHigh();
   void dcLow();
 };
+
+}  // namespace adafruit

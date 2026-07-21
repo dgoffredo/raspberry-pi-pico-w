@@ -28,3 +28,6 @@
 [submodule "flash/pico-sdk"]
 	path = flash/pico-sdk
 	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "eink/pico-sdk"]
+	path = eink/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git

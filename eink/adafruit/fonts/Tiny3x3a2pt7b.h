@@ -1,6 +1,8 @@
 #pragma once
 #include <adafruit/gfxfont.h>
 
+namespace adafruit {
+
 /**
 ** The FontStruction “Tiny3x3a”
 ** (https://fontstruct.com/fontstructions/show/670512) by “Michaelangel007” is
@@ -131,3 +133,5 @@ GFXfont Tiny3x3a2pt7b  = {(uint8_t *)Tiny3x3a2pt7bBitmaps,
                                        0x7E, 4};
 
 // Approx. 814 bytes
+
+}  // namespace adafruit

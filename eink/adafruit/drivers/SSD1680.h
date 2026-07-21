@@ -1,7 +1,9 @@
 #pragma once
 
-#include <adafruit/Adafruit_EPD.h>
+#include <adafruit/EPD.h>
 #include <stdint.h>
+
+namespace adafruit {
 
 #define SSD1680_DRIVER_CONTROL 0x01
 #define SSD1680_GATE_VOLTAGE 0x03
@@ -40,13 +42,9 @@ extern const uint8_t ssd1680_fpc7519_init_code[];
     @brief  Class for interfacing with SSD1680 EPD drivers
 */
 /**************************************************************************/
-class Adafruit_SSD1680 : public Adafruit_EPD {
+class SSD1680 : public EPD {
  public:
-  Adafruit_SSD1680(int width, int height, int16_t SID, int16_t SCLK, int16_t DC,
-                   int16_t RST, int16_t CS, int16_t SRCS, int16_t MISO,
-                   int16_t BUSY = -1);
-  Adafruit_SSD1680(int width, int height, int16_t DC, int16_t RST, int16_t CS,
-                   int16_t SRCS, int16_t BUSY = -1, SPIClass* spi = &SPI);
+  SSD1680(int width, int height);
 
   void begin(bool reset = true);
   void powerUp();
@@ -64,3 +62,5 @@ class Adafruit_SSD1680 : public Adafruit_EPD {
  private:
   void _init();
 };
+
+}  // namespace adafruit

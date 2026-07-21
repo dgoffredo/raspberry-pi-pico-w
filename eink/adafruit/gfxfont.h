@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+namespace adafruit {
+
 /// Font data stored PER GLYPH
 struct GFXglyph {
   uint16_t bitmapOffset; ///< Pointer into GFXfont->bitmap
@@ -20,3 +22,5 @@ struct GFXfont {
   uint16_t last;    ///< ASCII extents (last char)
   uint8_t yAdvance; ///< Newline distance (y axis)
 };
+
+}  // namespace adafruit

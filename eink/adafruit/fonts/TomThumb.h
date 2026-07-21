@@ -1,6 +1,8 @@
 #pragma once
 #include <adafruit/gfxfont.h>
 
+namespace adafruit {
+
 /**
 ** The original 3x5 font is licensed under the 3-clause BSD license:
 **
@@ -475,3 +477,5 @@ const GFXglyph TomThumbGlyphs[]  = {
 
 GFXfont TomThumb  = {(uint8_t *)TomThumbBitmaps,
                                   (GFXglyph *)TomThumbGlyphs, 0x20, 0x7E, 6};
+
+}  // namespace adafruit
