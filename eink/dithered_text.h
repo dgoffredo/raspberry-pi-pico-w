@@ -1,0 +1,268 @@
+#pragma once
+
+// dithered_text.h
+//
+// Backend-agnostic text renderer: lays out UTF-8 text with libschrift and
+// emits it to an arbitrary pixel sink, downsampling libschrift's 8-bit ink
+// coverage to a small number of gray levels with ordered (Bayer) dithering.
+//
+// It depends only on libschrift and the C++ standard library and knows nothing
+// about the destination framebuffer. The caller supplies:
+//   * a loaded SFT_Font* and a canvas width/height (for clipping),
+//   * the lines of text (TextLine[]) and a Layout (margins, leading),
+//   * a `palette` mapping the kLevels dither levels to the caller's own color
+//     type (e.g. an e-paper's EPD_* codes), and
+//   * a `setPixel(x, y, color)` callable that writes one pixel.
+// Both the color type and the setPixel callable are deduced, so this drops into
+// any framebuffer/driver without adaptation.
+//
+//   Why ordered dithering (for e-ink)?
+//   ----------------------------------
+//   Each pixel is thresholded against a fixed value that depends only on its
+//   absolute (x, y) position. That makes the pattern deterministic and
+//   spatially stable -- identical content maps to identical pixels every
+//   refresh, so partial updates flip the fewest cells -- and local, with no
+//   error propagation between neighbours. Error-diffusion dithers have neither
+//   property and tend to smear/ghost on bistable e-ink panels.
+//
+//   Colour space.
+//   -------------
+//   libschrift's coverage ramp is linear (its man page notes it is not
+//   gamma-corrected). If the caller's gray levels are (roughly) evenly spaced,
+//   dithering directly on coverage keeps the average tone of a dithered region
+//   faithful to the requested coverage, with no gamma round-trip needed.
+
+#include <libschrift/schrift.h>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace dithered_text {
+
+// Number of output gray levels the dither targets. Level 0 is the lightest
+// ("paper") and kLevels-1 is the darkest ("ink").
+inline constexpr unsigned kLevels = 4;
+
+// One line of text to render.
+struct TextLine {
+    const char* text; // UTF-8, NUL-terminated
+    double size;      // em-square size, in pixels
+};
+
+// Placement of the text block on the canvas.
+struct Layout {
+    int marginX = 0;             // left inset of every line, in pixels
+    int offsetY = 0;             // top of the first line, in pixels
+    double extraLeading = 0.0;   // extra spacing between baselines, as a
+                                 // fraction of each line's em size (0 = the
+                                 // font's natural line height)
+};
+
+namespace detail {
+
+// Build an Order x Order Bayer threshold matrix at compile time (Order must be
+// a power of two) via the standard recurrence
+//     M_2n = [ 4*M_n + 0   4*M_n + 2 ]
+//            [ 4*M_n + 3   4*M_n + 1 ]
+// starting from M_1 = [0]. Entries span 0 .. Order*Order-1.
+template <int Order>
+constexpr std::array<std::array<int, Order>, Order> makeBayer()
+{
+    static_assert(Order > 0 && (Order & (Order - 1)) == 0,
+                  "Bayer order must be a power of two");
+    std::array<std::array<int, Order>, Order> m{};
+    for (int n = 1; n < Order; n *= 2) {
+        for (int y = 0; y < n; ++y) {
+            for (int x = 0; x < n; ++x) {
+                const int base = 4 * m[y][x];
+                m[y][x]         = base + 0;
+                m[y][x + n]     = base + 2;
+                m[y + n][x]     = base + 3;
+                m[y + n][x + n] = base + 1;
+            }
+        }
+    }
+    return m;
+}
+
+// Map an 8-bit ink coverage (0 = bare paper, 255 = solid ink) to a level in
+// [0, kLevels-1] via ordered dithering. The threshold is keyed on the absolute
+// canvas coordinates so the Bayer pattern is continuous across the whole image.
+template <std::size_t Order>
+inline unsigned ditherLevel(const std::array<std::array<int, Order>, Order>& bayer,
+                            unsigned coverage, unsigned x, unsigned y)
+{
+    // Position coverage on the [0, kLevels-1] scale of output levels.
+    const double scaled = coverage / 255.0 * (kLevels - 1);
+    const int lower = static_cast<int>(scaled); // floor; coverage >= 0
+    const double frac = scaled - lower;          // distance to the next level up
+
+    // Normalized Bayer threshold in [0, 1); the +0.5 centers the levels.
+    const double threshold =
+        (bayer[y % Order][x % Order] + 0.5) / (static_cast<double>(Order) * Order);
+
+    unsigned level = lower + (frac > threshold ? 1u : 0u);
+    if (level > kLevels - 1)
+        level = kLevels - 1;
+    return level;
+}
+
+// Decode one UTF-8 sequence beginning at *p, advance p past it, and return the
+// Unicode codepoint. Malformed input is handled defensively: an invalid lead or
+// continuation byte yields U+FFFD and p always advances by at least one byte, so
+// callers can never loop forever. A sequence that runs into the terminating NUL
+// stops there (p is left pointing at the NUL).
+inline SFT_UChar nextCodepoint(const char*& p)
+{
+    const unsigned char c0 = static_cast<unsigned char>(*p);
+
+    SFT_UChar cp;
+    int continuation; // number of trailing continuation bytes expected
+    if (c0 < 0x80) {
+        ++p;
+        return c0; // plain ASCII
+    } else if ((c0 & 0xE0) == 0xC0) {
+        cp = c0 & 0x1F;
+        continuation = 1;
+    } else if ((c0 & 0xF0) == 0xE0) {
+        cp = c0 & 0x0F;
+        continuation = 2;
+    } else if ((c0 & 0xF8) == 0xF0) {
+        cp = c0 & 0x07;
+        continuation = 3;
+    } else {
+        ++p; // stray continuation byte or invalid lead byte; resync
+        return 0xFFFD;
+    }
+
+    ++p;
+    for (int i = 0; i < continuation; ++i) {
+        const unsigned char cc = static_cast<unsigned char>(*p);
+        if ((cc & 0xC0) != 0x80)
+            return 0xFFFD; // truncated sequence; leave p to resync on this byte
+        cp = (cp << 6) | (cc & 0x3F);
+        ++p;
+    }
+    return cp;
+}
+
+} // namespace detail
+
+// Render `lines` onto a `width` x `height` canvas.
+//
+// For every glyph pixel with non-zero coverage that dithers to a level above 0
+// (i.e. darker than paper), `setPixel(x, y, palette[level])` is called. Level 0
+// (paper) is never emitted, so the caller should pre-clear its framebuffer to
+// the paper color; `palette[0]` is therefore effectively unused but kept for a
+// clean 1:1 level->color mapping.
+//
+// BayerOrder (a power of two, default 4) is a template parameter so the matrix
+// is built at compile time; TextLines, Color, and SetPixel are deduced from the arguments.
+//
+// TextLines is a range-for iterable sequence of `const TextLine`.
+template <int BayerOrder = 4, typename TextLines, typename Color, typename SetPixel>
+void render(SFT_Font* font,
+            int width, int height,
+            const TextLines& lines,
+            const Color (&palette)[kLevels],
+            SetPixel setPixel,
+            const Layout& layout = {})
+{
+    constexpr auto bayer = detail::makeBayer<BayerOrder>();
+    std::vector<std::uint8_t> glyphBuf; // reused across glyphs to avoid churn
+
+    // Baseline pen position, marching down the page. With SFT_DOWNWARD_Y the Y
+    // axis points down, matching typical framebuffer row order.
+    double baseline = layout.offsetY;
+
+    for (const TextLine& line : lines) {
+        SFT sft{};
+        sft.font = font;
+        sft.xScale = line.size;
+        sft.yScale = line.size;
+        sft.xOffset = 0.0;
+        sft.yOffset = 0.0;
+        sft.flags = SFT_DOWNWARD_Y;
+
+        SFT_LMetrics lm{};
+        if (sft_lmetrics(&sft, &lm) < 0)
+            continue; // can't measure this line; skip it
+
+        baseline += lm.ascender; // top margin of the line down to its baseline
+        double penX = layout.marginX;
+
+        SFT_Glyph prev = 0;
+        bool havePrev = false;
+
+        for (const char* p = line.text; *p != '\0'; /* advanced by decoder */) {
+            const SFT_UChar cp = detail::nextCodepoint(p);
+
+            SFT_Glyph gid;
+            if (sft_lookup(&sft, cp, &gid) < 0)
+                continue; // no such glyph
+
+            if (havePrev) {
+                SFT_Kerning k{};
+                if (sft_kerning(&sft, prev, gid, &k) >= 0)
+                    penX += k.xShift;
+            }
+
+            SFT_GMetrics gm{};
+            if (sft_gmetrics(&sft, gid, &gm) < 0) {
+                prev = gid;
+                havePrev = true;
+                continue;
+            }
+
+            if (gm.minWidth > 0 && gm.minHeight > 0) {
+                const int gw = gm.minWidth;
+                const int gh = gm.minHeight;
+                glyphBuf.assign(static_cast<std::size_t>(gw) * gh, 0);
+
+                SFT_Image img{};
+                img.pixels = glyphBuf.data();
+                img.width = gw;
+                img.height = gh;
+
+                if (sft_render(&sft, gid, img) >= 0) {
+                    // Top-left corner of the glyph image on the canvas.
+                    const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
+                    const int y0 = static_cast<int>(std::lround(baseline + gm.yOffset));
+
+                    for (int gy = 0; gy < gh; ++gy) {
+                        for (int gx = 0; gx < gw; ++gx) {
+                            const unsigned coverage =
+                                glyphBuf[static_cast<std::size_t>(gy) * gw + gx];
+                            if (coverage == 0)
+                                continue; // bare paper
+
+                            const int px = x0 + gx;
+                            const int py = y0 + gy;
+                            if (px < 0 || py < 0 || px >= width || py >= height)
+                                continue;
+
+                            const unsigned level =
+                                detail::ditherLevel(bayer, coverage, px, py);
+                            if (level != 0)
+                                setPixel(px, py, palette[level]);
+                        }
+                    }
+                }
+            }
+
+            penX += gm.advanceWidth;
+            prev = gid;
+            havePrev = true;
+        }
+
+        // Advance below the baseline (descender is negative) plus the line gap
+        // and a bit of extra leading, ready for the next line's ascent.
+        baseline += -lm.descender + lm.lineGap + line.size * layout.extraLeading;
+    }
+}
+
+} // namespace dithered_text
+

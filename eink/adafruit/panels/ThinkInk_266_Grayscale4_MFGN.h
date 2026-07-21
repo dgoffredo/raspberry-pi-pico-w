@@ -120,7 +120,15 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     SSD1680::begin(true);
 
     inkmode = mode; // Preserve ink mode for ImageReader or others
-    _xram_offset = 0;
+
+    // Column offset ("colstart" in CircuitPython) into the controller's source
+    // RAM. Newer revisions of the SSD1680 on these panels shift the visible
+    // window, so leaving this at 0 leaves an unaddressed strip of controller RAM
+    // that shows power-on garbage as edge noise (thickest along the bottom).
+    // Units are bytes (8 px each), i.e. this is CircuitPython's colstart / 8.
+    // If a band remains, adjust: try 2, then 3 (positive shifts the written
+    // window toward the bottom). See adafruit forums viewtopic.php?t=221744.
+    _xram_offset = 1;
 
     if (mode == THINKINK_GRAYSCALE4) {
       setColorBuffer(1, false); // layer 0 inverted

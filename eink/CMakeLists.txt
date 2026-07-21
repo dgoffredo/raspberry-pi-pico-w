@@ -15,7 +15,7 @@ pico_sdk_init()
 # Require -Wall cleanliness for all code, including SDK headers.
 add_compile_options(-Wall -Werror)
 
-add_executable(eink eink.cpp)
+add_executable(eink eink.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
 set_source_files_properties(eink.cpp

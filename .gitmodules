@@ -31,3 +31,6 @@
 [submodule "eink/pico-sdk"]
 	path = eink/pico-sdk
 	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "eink/libschrift"]
+	path = eink/libschrift
+	url = git@github.com:dgoffredo/libschrift.git
