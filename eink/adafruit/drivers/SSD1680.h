@@ -51,13 +51,37 @@ class SSD1680 : public EPD {
   void update();
   void powerDown();
 
+  // --- Partial (Mode-2 differential) update -----------------------------
+  // Flash-free update of the mono framebuffer: the SSD1680 diffs the "new"
+  // BW bank (0x24) against the "old" bank (0x26) and only drives pixels that
+  // changed. Mono only (grayscale-4 can't do differential cleanly).
+  //
+  // Usage: do a normal full display() to lay down a clean baseline, call
+  // snapshotDisplayed() to record it as the diff baseline, then for each
+  // change redraw the framebuffer and call displayPartial().
+  void displayPartial();
+
+  // Record the current framebuffer as "what's on the panel" — the baseline the
+  // next displayPartial() diffs against. Call once after the baseline full
+  // display(); displayPartial() maintains it automatically thereafter.
+  void snapshotDisplayed();
+
  protected:
   uint8_t writeRAMCommand(uint8_t index);
   void setRAMAddress(uint16_t x, uint16_t y);
   void busy_wait();
+  void loadPartialWaveform();
 
   int8_t _xram_offset = 1;
   uint8_t _display_update_val = 0xF4;
+
+  // Copy of the last-committed framebuffer, held in the "old" bank for
+  // differential partial updates. Lazily allocated by snapshotDisplayed().
+  uint8_t* _prev_buffer = nullptr;
+
+  // Border (0x3C) waveform used during a partial update. Empirical, like the
+  // full-refresh border hunt; 0x80 (VBD follows VCOM) avoids the edge strobe.
+  uint8_t _partial_border = 0x80;
 
  private:
   void _init();

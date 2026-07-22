@@ -145,6 +145,8 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     // Units are bytes (8 px each), i.e. this is CircuitPython's colstart / 8.
     // If a band remains, adjust: try 2, then 3 (positive shifts the written
     // window toward the bottom). See adafruit forums viewtopic.php?t=221744.
+    // NOTE: this is the GRAYSCALE4 value. Mono wants 0 (offset 1 leaves the top
+    // 8px strip unaddressed -> black bar); overridden in the mono branch below.
     _xram_offset = 1;
 
     if (mode == THINKINK_GRAYSCALE4) {
@@ -164,6 +166,7 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
       _display_update_val = 0xC7;
       default_refresh_delay = 3000;
     } else if (mode == THINKINK_MONO) {
+      _xram_offset = 0; // mono maps the visible window from byte 0 (no top bar)
       _epd_init_code = ti_266mfgn_monofull_init_code;
       //_epd_lut_code = ti_266mfgn_monofull_lut_code;
       //_epd_partial_init_code = ti_266mfgn_monopart_init_code;

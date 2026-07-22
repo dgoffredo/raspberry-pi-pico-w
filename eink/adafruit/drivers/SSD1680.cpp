@@ -2,6 +2,7 @@
 #include <adafruit/HAL.h>
 
 #include <cstdlib>
+#include <cstring>
 
 namespace adafruit {
 
@@ -246,6 +247,131 @@ void SSD1680::powerDown() {
     EPD_command(SSD1680_SW_RESET);
     busy_wait();
   }
+}
+
+/**************************************************************************/
+/*!
+    @brief record the current framebuffer as the differential-update baseline
+*/
+/**************************************************************************/
+void SSD1680::snapshotDisplayed() {
+  if (_prev_buffer == nullptr) {
+    _prev_buffer = (uint8_t*)std::malloc(buffer1_size);
+  }
+  if (_prev_buffer != nullptr) {
+    std::memcpy(_prev_buffer, buffer1, buffer1_size);
+  }
+}
+
+// clang-format off
+// Differential ("Display Mode 2") waveform for partial refresh. This is the
+// canonical Waveshare SSD1680 partial LUT (WF_PARTIAL_2IN9 first 153 bytes):
+// 5x12 VS + 12x7 timing + 9 FR/XON, written to SSD1680_WRITE_LUT (0x32). Without
+// a differential LUT loaded, a Mode-2 activation just replays whatever full-
+// refresh waveform is resident and flashes the whole panel.
+static const uint8_t ssd1680_partial_lut[153] = {
+    0x00,0x40,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // VS L0
+    0x80,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // VS L1
+    0x40,0x40,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // VS L2
+    0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // VS L3
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, // VS L4
+    0x0A,0x00,0x00,0x00,0x00,0x00,0x02,   // G0
+    0x01,0x00,0x00,0x00,0x00,0x00,0x00,   // G1
+    0x01,0x00,0x00,0x00,0x00,0x00,0x00,   // G2
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G3
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G4
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G5
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G6
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G7
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G8
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G9
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G10
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,   // G11
+    0x22,0x22,0x22,0x22,0x22,0x22,0x00,0x00,0x00, // FR / XON
+};
+// clang-format on
+
+// Load the differential waveform LUT and its analog rails (the trailing
+// EOPT/gate/source/VCOM bytes of the Waveshare partial blob). Reused each
+// partial; cheap, and it overrides the OTP full-refresh LUT left by display().
+void SSD1680::loadPartialWaveform() {
+  uint8_t buf[3];
+  EPD_command(SSD1680_WRITE_LUT, ssd1680_partial_lut, sizeof ssd1680_partial_lut);
+  buf[0] = 0x22;
+  EPD_command(SSD1680_END_OPTION, buf, 1); // 0x3F EOPT
+  buf[0] = 0x17;
+  EPD_command(SSD1680_GATE_VOLTAGE, buf, 1); // 0x03
+  buf[0] = 0x41; buf[1] = 0xB0; buf[2] = 0x32;
+  EPD_command(SSD1680_SOURCE_VOLTAGE, buf, 3); // 0x04
+  buf[0] = 0x36;
+  EPD_command(SSD1680_WRITE_VCOM, buf, 1); // 0x2C
+}
+
+/**************************************************************************/
+/*!
+    @brief flash-free Mode-2 differential update of the mono framebuffer
+
+    Unlike display(), this does NOT hardware-reset or re-run the full init/
+    waveform (that's what causes the full-screen flash). It assumes a prior
+    display() left the panel powered and that _prev_buffer holds the currently
+    shown image. It loads the new image into the BW bank (0x24) and the old
+    image into the RED bank (0x26); the SSD1680 Mode-2 waveform then drives only
+    the pixels that differ. Falls back to a full display() if no baseline exists.
+*/
+/**************************************************************************/
+void SSD1680::displayPartial() {
+  if (_prev_buffer == nullptr) {
+    // No baseline to diff against — do a full refresh and record it.
+    display();
+    snapshotDisplayed();
+    return;
+  }
+
+  uint8_t buf[4];
+
+  // Load the differential (Mode-2) waveform; without it, 0xCF below just replays
+  // the resident OTP full-refresh LUT and flashes the whole panel.
+  loadPartialWaveform();
+
+  // Non-flashing border for the partial pass (empirical — see _partial_border).
+  buf[0] = _partial_border;
+  EPD_command(SSD1680_WRITE_BORDER, buf, 1);
+
+  // Address the full frame (same window powerUp() sets). Bytes on the source
+  // (X) axis, 8 px each; gate lines on the Y axis.
+  uint8_t height = HEIGHT;
+  if ((height % 8) != 0) {
+    height += 8 - (height % 8);
+  }
+  buf[0] = _xram_offset;
+  buf[1] = height / 8 - 1 + _xram_offset;
+  EPD_command(SSD1680_SET_RAMXPOS, buf, 2);
+
+  buf[0] = 0x00;
+  buf[1] = 0x00;
+  buf[2] = (WIDTH - 1);
+  buf[3] = (WIDTH - 1) >> 8;
+  EPD_command(SSD1680_SET_RAMYPOS, buf, 4);
+
+  // Old image -> RED bank (0x26), new image -> BW bank (0x24). The counter is
+  // reset before each stream.
+  setRAMAddress(0, 0);
+  writeRAMFramebufferToEPD(_prev_buffer, buffer1_size, 1);
+  setRAMAddress(0, 0);
+  writeRAMFramebufferToEPD(buffer1, buffer1_size, 0);
+
+  // Display Update Control 2 = 0xCC: enable clock+analog, DISPLAY with Display
+  // Mode 2 (differential), and LEAVE analog+OSC powered (unlike 0xCF, which
+  // powers them down after every update -- that power-cycling flickers the whole
+  // screen and fades the held image between partials). Matches GxEPD2's SSD1680
+  // partial path, which stays powered across successive partials.
+  buf[0] = 0xCC;
+  EPD_command(SSD1680_DISP_CTRL2, buf, 1);
+  EPD_command(SSD1680_MASTER_ACTIVATE);
+  busy_wait();
+
+  // The new image is now on the panel; it becomes the baseline for next time.
+  snapshotDisplayed();
 }
 
 /**************************************************************************/

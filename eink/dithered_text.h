@@ -60,6 +60,16 @@ struct Layout {
     double extraLeading = 0.0;   // extra spacing between baselines, as a
                                  // fraction of each line's em size (0 = the
                                  // font's natural line height)
+
+    // Tone mapping of libschrift's coverage onto the palette's levels:
+    //   dither = true  -> ordered (Bayer) dithering between adjacent levels.
+    //                     Best for tonal fills / grayscale (many levels).
+    //   dither = false -> each pixel rounds to the nearest level at
+    //                     `roundThreshold`. Crisp, no speckle -- best for text,
+    //                     especially mono (2 levels). Lower the threshold to
+    //                     darken/bolden (coverage is linear, not gamma'd).
+    bool dither = true;
+    double roundThreshold = 0.5; // only used when dither == false; in (0, 1)
 };
 
 namespace detail {
@@ -90,24 +100,29 @@ constexpr std::array<std::array<int, Order>, Order> makeBayer()
 }
 
 // Map an 8-bit ink coverage (0 = bare paper, 255 = solid ink) to a level in
-// [0, kLevels-1] via ordered dithering. The threshold is keyed on the absolute
-// canvas coordinates so the Bayer pattern is continuous across the whole image.
+// [0, levels-1]. With `dither` the choice between the two nearest levels is made
+// by an ordered (Bayer) threshold keyed on absolute canvas coordinates, so the
+// pattern is continuous and position-stable across the image; without it, the
+// pixel rounds to the nearer level at `roundThreshold` (crisp, no dither).
 template <std::size_t Order>
-inline unsigned ditherLevel(const std::array<std::array<int, Order>, Order>& bayer,
-                            unsigned coverage, unsigned x, unsigned y)
+inline unsigned toneLevel(const std::array<std::array<int, Order>, Order>& bayer,
+                          unsigned coverage, unsigned x, unsigned y,
+                          unsigned levels, bool dither, double roundThreshold)
 {
-    // Position coverage on the [0, kLevels-1] scale of output levels.
-    const double scaled = coverage / 255.0 * (kLevels - 1);
+    // Position coverage on the [0, levels-1] scale of output levels.
+    const double scaled = coverage / 255.0 * (levels - 1);
     const int lower = static_cast<int>(scaled); // floor; coverage >= 0
     const double frac = scaled - lower;          // distance to the next level up
 
-    // Normalized Bayer threshold in [0, 1); the +0.5 centers the levels.
+    // Threshold in [0, 1): the Bayer cell (centered by +0.5) when dithering, or
+    // a fixed rounding threshold otherwise.
     const double threshold =
-        (bayer[y % Order][x % Order] + 0.5) / (static_cast<double>(Order) * Order);
+        dither ? (bayer[y % Order][x % Order] + 0.5) / (static_cast<double>(Order) * Order)
+               : roundThreshold;
 
     unsigned level = lower + (frac > threshold ? 1u : 0u);
-    if (level > kLevels - 1)
-        level = kLevels - 1;
+    if (level > levels - 1)
+        level = levels - 1;
     return level;
 }
 
@@ -159,23 +174,30 @@ struct BoundingBox {
 
 // Render `lines` onto a `width` x `height` canvas.
 //
-// For every glyph pixel with non-zero coverage that dithers to a level above 0
+// For every glyph pixel with non-zero coverage that maps to a level above 0
 // (i.e. darker than paper), `setPixel(x, y, palette[level])` is called. Level 0
 // (paper) is never emitted, so the caller should pre-clear its framebuffer to
 // the paper color; `palette[0]` is therefore effectively unused but kept for a
 // clean 1:1 level->color mapping.
 //
+// The NUMBER OF TONE LEVELS is deduced from the palette's length: pass a
+// 2-entry palette for mono (paper + ink), a 4-entry palette for grayscale-4,
+// etc. Combine with Layout::dither / roundThreshold to pick dithering vs crisp
+// rounding (see Layout).
+//
 // BayerOrder (a power of two, default 4) is a template parameter so the matrix
-// is built at compile time; TextLines, Color, and SetPixel are deduced from the arguments.
+// is built at compile time; TextLines, Color, Levels, and SetPixel are deduced
+// from the arguments.
 //
 // TextLines is a range-for iterable sequence of `const TextLine`.
 //
 // Returns an array of vectors of bounding boxes -- one vector for each line in `lines`.
-template <int BayerOrder = 4, typename TextLines, typename Color, typename SetPixel>
+template <int BayerOrder = 4, typename TextLines, typename Color, std::size_t Levels,
+          typename SetPixel>
 auto render(SFT_Font* font,
             int width, int height,
             const TextLines& lines,
-            const Color (&palette)[kLevels],
+            const Color (&palette)[Levels],
             SetPixel setPixel,
             const Layout& layout = {})
 {
@@ -268,7 +290,8 @@ auto render(SFT_Font* font,
                         }
 
                         const unsigned level =
-                            detail::ditherLevel(bayer, coverage, px, py);
+                            detail::toneLevel(bayer, coverage, px, py, Levels,
+                                              layout.dither, layout.roundThreshold);
                         if (level != 0) {
                             setPixel(px, py, palette[level]);
                         }
