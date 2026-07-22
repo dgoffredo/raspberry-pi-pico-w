@@ -38,6 +38,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace dithered_text {
@@ -151,6 +152,11 @@ inline SFT_UChar nextCodepoint(const char*& p)
 
 } // namespace detail
 
+struct BoundingBox {
+    // (x, y) is the top left of the box.
+    int x, y, width, height;
+};
+
 // Render `lines` onto a `width` x `height` canvas.
 //
 // For every glyph pixel with non-zero coverage that dithers to a level above 0
@@ -163,14 +169,21 @@ inline SFT_UChar nextCodepoint(const char*& p)
 // is built at compile time; TextLines, Color, and SetPixel are deduced from the arguments.
 //
 // TextLines is a range-for iterable sequence of `const TextLine`.
+//
+// Returns an array of vectors of bounding boxes -- one vector for each line in `lines`.
 template <int BayerOrder = 4, typename TextLines, typename Color, typename SetPixel>
-void render(SFT_Font* font,
+auto render(SFT_Font* font,
             int width, int height,
             const TextLines& lines,
             const Color (&palette)[kLevels],
             SetPixel setPixel,
             const Layout& layout = {})
 {
+    struct LineStats {
+        double baselineY;
+        std::vector<BoundingBox> boundingBoxes;
+    };
+    std::array<LineStats, std::size(lines)> lineStats;
     constexpr auto bayer = detail::makeBayer<BayerOrder>();
     std::vector<std::uint8_t> glyphBuf; // reused across glyphs to avoid churn
 
@@ -178,7 +191,10 @@ void render(SFT_Font* font,
     // axis points down, matching typical framebuffer row order.
     double baseline = layout.offsetY;
 
-    for (const TextLine& line : lines) {
+    for (auto iter  = std::begin(lines);  iter != std::end(lines); ++iter) {
+        const TextLine& line = *iter;
+        const auto i = std::distance(std::begin(lines), iter);
+
         SFT sft{};
         sft.font = font;
         sft.xScale = line.size;
@@ -192,28 +208,28 @@ void render(SFT_Font* font,
             continue; // can't measure this line; skip it
 
         baseline += lm.ascender; // top margin of the line down to its baseline
+        lineStats[i].baselineY = baseline;
         double penX = layout.marginX;
 
-        SFT_Glyph prev = 0;
-        bool havePrev = false;
+        std::optional<SFT_Glyph> prev; // for kerning
 
         for (const char* p = line.text; *p != '\0'; /* advanced by decoder */) {
             const SFT_UChar cp = detail::nextCodepoint(p);
 
             SFT_Glyph gid;
-            if (sft_lookup(&sft, cp, &gid) < 0)
+            if (sft_lookup(&sft, cp, &gid) < 0) {
                 continue; // no such glyph
+            }
 
-            if (havePrev) {
+            if (prev) {
                 SFT_Kerning k{};
-                if (sft_kerning(&sft, prev, gid, &k) >= 0)
+                if (sft_kerning(&sft, *prev, gid, &k) >= 0)
                     penX += k.xShift;
             }
 
             SFT_GMetrics gm{};
             if (sft_gmetrics(&sft, gid, &gm) < 0) {
                 prev = gid;
-                havePrev = true;
                 continue;
             }
 
@@ -227,27 +243,34 @@ void render(SFT_Font* font,
                 img.width = gw;
                 img.height = gh;
 
-                if (sft_render(&sft, gid, img) >= 0) {
-                    // Top-left corner of the glyph image on the canvas.
-                    const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
-                    const int y0 = static_cast<int>(std::lround(baseline + gm.yOffset));
 
-                    for (int gy = 0; gy < gh; ++gy) {
-                        for (int gx = 0; gx < gw; ++gx) {
-                            const unsigned coverage =
-                                glyphBuf[static_cast<std::size_t>(gy) * gw + gx];
-                            if (coverage == 0)
-                                continue; // bare paper
+                if (sft_render(&sft, gid, img) < 0) {
+                    continue; // glyph failed to render
+                }
+                // Top-left corner of the glyph image on the canvas.
+                const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
+                const int y0 = static_cast<int>(std::lround(baseline + gm.yOffset));
 
-                            const int px = x0 + gx;
-                            const int py = y0 + gy;
-                            if (px < 0 || py < 0 || px >= width || py >= height)
-                                continue;
+                lineStats[i].boundingBoxes.push_back({.x=x0, .y=y0, .width=gw, .height=gh});
 
-                            const unsigned level =
-                                detail::ditherLevel(bayer, coverage, px, py);
-                            if (level != 0)
-                                setPixel(px, py, palette[level]);
+                for (int gy = 0; gy < gh; ++gy) {
+                    for (int gx = 0; gx < gw; ++gx) {
+                        const unsigned coverage =
+                            glyphBuf[static_cast<std::size_t>(gy) * gw + gx];
+                        if (coverage == 0) {
+                            continue; // bare paper
+                        }
+
+                        const int px = x0 + gx;
+                        const int py = y0 + gy;
+                        if (px < 0 || py < 0 || px >= width || py >= height) {
+                            continue;
+                        }
+
+                        const unsigned level =
+                            detail::ditherLevel(bayer, coverage, px, py);
+                        if (level != 0) {
+                            setPixel(px, py, palette[level]);
                         }
                     }
                 }
@@ -255,13 +278,14 @@ void render(SFT_Font* font,
 
             penX += gm.advanceWidth;
             prev = gid;
-            havePrev = true;
         }
 
         // Advance below the baseline (descender is negative) plus the line gap
         // and a bit of extra leading, ready for the next line's ascent.
         baseline += -lm.descender + lm.lineGap + line.size * layout.extraLeading;
     }
+
+    return lineStats;
 }
 
 } // namespace dithered_text
