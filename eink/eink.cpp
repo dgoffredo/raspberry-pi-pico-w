@@ -9,6 +9,7 @@
 #include <tusb.h>
 
 #include <cstdio>
+#include <cstdlib>
 
 #include <font-subset.inc>
 
@@ -25,8 +26,7 @@ int main() {
   }
 
   adafruit::ThinkInk_266_Grayscale4_MFGN eink;
-  // Milestone 1: mono, so we can do flash-free Mode-2 partial updates of the
-  // CO2 number. Grayscale can't do differential refresh cleanly.
+  // Mono: flash-free Mode-2 partial updates of the live number.
   eink.begin(adafruit::THINKINK_MONO);
 
   /*
@@ -106,49 +106,26 @@ int main() {
         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
   };
 
-  // Palettes: the renderer now deduces the number of tone levels from the
-  // palette's length. Mono = 2 (paper + ink); the old 4-entry "truncate" hack
-  // is kept only for the comparison below.
+  // Mono palette: 2 levels (paper + ink). The renderer deduces the level count
+  // from the palette length, so 2-bit grayscale dithering stays available simply
+  // by passing a 4-entry palette instead.
   const unsigned mono[2] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
-  /*
-  const unsigned trunc4[4] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK,
-                              adafruit::EPD_BLACK, adafruit::EPD_BLACK};
-  // --- Mono tone-mapping comparison (full refresh each, ~6s to eyeball) ------
-  // Same text three ways, so you can judge which mono conversion reads best.
-  std::printf("Compare TRUNCATE (old M1: dither-to-4, collapse >0 -> black)\n");
-  stdio_flush();
-  drawReadout(trunc4, 1200, dithered_text::Layout{.dither = true});
-  eink.display();
-  sleep_ms(6000);
 
-  std::printf("Compare DITHER (true 1-bit ordered dither)\n");
-  stdio_flush();
-  drawReadout(mono, 1200, dithered_text::Layout{.dither = true});
-  eink.display();
-  sleep_ms(6000);
-
-  std::printf("Compare ROUND (crisp threshold 0.5)\n");
-  stdio_flush();
-  drawReadout(mono, 1200, dithered_text::Layout{.dither = false, .roundThreshold = 0.5});
-  eink.display();
-  sleep_ms(6000);
-  */
-
-  // Settle on crisp rounding for the live readout, and record it as the
-  // differential-update baseline.
+  // Crisp rounding for the readout (no dither); threshold tuned by eye.
   const dithered_text::Layout kReadout{.dither = false, .roundThreshold = 0.6};
-  std::printf("Baseline (ROUND, 1200 ppm)\n");
+
+  // Baseline: one full mono refresh, recorded as the differential-update baseline.
+  std::printf("Baseline full refresh (1200 ppm)\n");
   drawReadout(mono, 1200, kReadout);
   eink.display();
   eink.snapshotDisplayed();
 
-  // Partial-update ONLY the CO2 number. Kept 4 digits wide so the "ppm CO₂"
-  // suffix doesn't shift (variable width -> tabular layout, still to come).
-  // Digits restricted to {0,1,2,5,7} to stay within the embedded font subset.
-  const int values[] = {1250, 1275, 1201, 1252, 1200};
+  // Partial-update ONLY the CO2 number, flash-free. Kept 4 digits wide so the
+  // "ppm CO₂" suffix doesn't shift.
   for (int i = 0;; ++i) {
-    sleep_ms(4000);
-    const int v = values[i % (sizeof values / sizeof values[0])];
+    sleep_ms(1000);
+    const auto digit = []() { return std::rand() % 10; };
+    const int v = digit() + digit()*10 + digit()*100 + digit()*1000;
     std::printf("Partial update: %d ppm\n", v);
     stdio_flush();
     drawReadout(mono, v, kReadout);

@@ -132,6 +132,9 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     ti_266mfgn_gray4_init_code[kGray4BorderIndex] = v;
   }
 
+  // Select the grayscale waveform used by the next display(). The flush-stripped
+  // LUT paints 4 levels from a white baseline with no flash (see the LUT above);
+  // the normal LUT is the full flushing refresh. Only meaningful in GRAYSCALE4.
   // void begin(thinkinkmode_t mode = THINKINK_GRAYSCALE4) {
   void begin(thinkinkmode_t mode = THINKINK_MONO) {
     SSD1680::begin(true);
