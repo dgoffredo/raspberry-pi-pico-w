@@ -77,57 +77,49 @@ int main() {
   eink.display();
   */
 
-    SFT_Font* font = sft_loadmem(font_subset_ttf, sizeof font_subset_ttf);
-    if (font == nullptr) {
-        std::printf("truetype: failed to load embedded font\n");
-        for (;;) {
-          std::printf(".");
-          sleep_ms(100);
-        }
+  SFT_Font* font = sft_loadmem(font_subset_ttf, sizeof font_subset_ttf);
+  if (font == nullptr) {
+    std::printf("truetype: failed to load embedded font\n");
+    for (;;) {
+      std::printf(".");
+      sleep_ms(100);
     }
+  }
 
-    const dithered_text::TextLine lines[] = {
-        {"1200 ppm CO₂", 36},
-        {"75°F", 36},
-        {"58% Humidity", 36},
-    };
+  const dithered_text::TextLine lines[] = {
+      {"1200 ppm CO₂", 36},
+      {"75°F", 36},
+      {"58% Humidity", 36},
+  };
 
-    // from light to dark
-    const unsigned palette[dithered_text::kLevels] = {
-      adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK
-    };
+  // from light to dark
+  const unsigned palette[dithered_text::kLevels] = {
+      adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
 
-    std::printf("Fancy font!\n");
-    eink.clearBuffer();
+  std::printf("Fancy font!\n");
+  eink.clearBuffer();
 
-    const auto lineStats =
-      dithered_text::render(
-          font, eink.width(), eink.height(),
-          lines,
-          palette,
-          [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
-          dithered_text::Layout{
-            .marginX = 12,
-            .offsetY = 6,
-            .extraLeading = 0.25,
-          });
+  const auto lineStats = dithered_text::render(
+      font, eink.width(), eink.height(), lines, palette,
+      [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
+      dithered_text::Layout{
+          .marginX = 12,
+          .offsetY = 6,
+          .extraLeading = 0.25,
+      });
 
-    for (const auto& [baselineY, boundingBoxes] : lineStats) {
-      eink.drawFastHLine(0, baselineY, eink.width(), adafruit::EPD_BLACK);
-      for (const auto [x, y, width, height] : boundingBoxes) {
-        eink.drawRect(x - 1, y - 1, width + 2, height + 2, adafruit::EPD_BLACK);
-      }
+  (void)lineStats;
+  /*
+  for (const auto& [baselineY, boundingBoxes] : lineStats) {
+    eink.drawFastHLine(0, baselineY, eink.width(), adafruit::EPD_BLACK);
+    for (const auto [x, y, width, height] : boundingBoxes) {
+      eink.drawRect(x - 1, y - 1, width + 2, height + 2, adafruit::EPD_BLACK);
     }
+  }
+ */
 
-    eink.display();
-    sft_freefont(font);
-
-    std::printf("Grayscale!\n");
-    eink.clearBuffer();
-    for (int i = 0; i < 4; ++i) {
-      eink.fillRect(i * eink.width() / 4, 0, eink.width() / 4, eink.height(), palette[i]);
-    }
-    eink.display();
+  eink.display();
+  sft_freefont(font);
 
   for (;;) {
     std::printf(".");

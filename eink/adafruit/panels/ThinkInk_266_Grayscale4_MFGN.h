@@ -6,12 +6,19 @@ namespace adafruit {
 
 // clang-format off
 
-static const uint8_t ti_266mfgn_gray4_init_code[] {
+// NOTE: non-const so the border byte (index kGray4BorderIndex) can be patched
+// at runtime for the edge-noise diagnostic. See setBorderByte().
+static uint8_t ti_266mfgn_gray4_init_code[] {
     SSD1680_SW_RESET, 0, // soft reset
     0xFF, 100,          // busy wait
     SSD1680_DRIVER_CONTROL, 3, 0x27, 0x01, 0x00, // Driver output
     SSD1680_DATA_MODE, 1, 0x03, // Ram data entry mode
-    SSD1680_WRITE_BORDER, 1, 0x04, // border color
+    // Border (VBD) waveform. Values tested against the dithered-text layout:
+    //   0x04 = Adafruit original ("follow-LUT"); noisy edge speckle in gray4.
+    //   0xC0 = HiZ/float: cleanest edge, no ripple, but faint & may drift long-term.
+    //   0x60 = fixed VSL: uniform, drift-free, but a subtle settling ripple.
+    //   0x40 = fixed VSS: untested with text — candidate for uniform w/o ripple.
+    SSD1680_WRITE_BORDER, 1, 0x60, // <-- active choice
 
     SSD1680_SET_RAMXCOUNT, 1, 1,
     SSD1680_SET_RAMYCOUNT, 2, 0, 0,
@@ -114,6 +121,16 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
  public:
   ThinkInk_266_Grayscale4_MFGN()
       : SSD1680(296, 152) {}
+
+  // Index of the WRITE_BORDER argument byte in ti_266mfgn_gray4_init_code.
+  static constexpr int kGray4BorderIndex = 14;
+
+  // Patch the grayscale border (VBD) waveform byte. Takes effect on the next
+  // display(), since display()->powerUp() resends the init list. Diagnostic
+  // helper for hunting the edge-noise border value.
+  void setBorderByte(uint8_t v) {
+    ti_266mfgn_gray4_init_code[kGray4BorderIndex] = v;
+  }
 
   // void begin(thinkinkmode_t mode = THINKINK_GRAYSCALE4) {
   void begin(thinkinkmode_t mode = THINKINK_MONO) {
