@@ -17,10 +17,11 @@ add_compile_options(-Wall -Werror)
 
 add_executable(coroutines
         coroutines.cpp
+        button.cpp
         )
 
 # Enable coroutines (GCC 10 requires a flag) and stricter warnings for our C++ code only.
-set_source_files_properties(coroutines.cpp secrets.h lwipopts/lwipopts.h
+set_source_files_properties(coroutines.cpp button.cpp button.h secrets.h lwipopts/lwipopts.h
         PROPERTIES COMPILE_OPTIONS -fcoroutines -Wextra -pedantic)
 
 # Make our lwipopts.h visible to lwIP, which includes it.

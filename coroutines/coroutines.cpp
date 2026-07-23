@@ -28,6 +28,7 @@
 #include <picoro/drivers/sensirion/scd4x.h>
 #include <picoro/drivers/sensirion/sht3x.h>
 
+#include "button.h"
 #include "secrets.h"
 
 const char *cyw43_describe(int status) {
@@ -506,6 +507,16 @@ int main() {
         return -2;
     }
     async_context_t *const ctx = &context.core;
+
+    // Set up the button.
+    button.ctx = ctx;
+    async_context_add_when_pending_worker(ctx, &button.worker);
+    gpio_set_function(button.gpio, GPIO_FUNC_SIO);
+    gpio_set_dir(button.gpio, GPIO_IN);
+    gpio_pull_up(button.gpio);
+    const bool enabled = true;
+    const uint32_t event_mask = GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL;
+    gpio_set_irq_enabled_with_callback (button.gpio, event_mask, enabled, gpio_irq_handler);
 
     // Do some WiFi chip setup here, just so that we can use the LED
     // immediately. The rest of the setup happens in `coroutine_main`.
