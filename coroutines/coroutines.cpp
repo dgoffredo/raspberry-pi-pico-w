@@ -26,6 +26,7 @@
 #include <picoro/sleep.h>
 #include <picoro/tcp.h>
 #include <picoro/drivers/sensirion/scd4x.h>
+#include <picoro/drivers/sensirion/sht3x.h>
 
 #include "secrets.h"
 
@@ -210,16 +211,43 @@ picoro::Broadcaster<Measurement>& broadcaster() {
     return instance;
 }
 
-picoro::Coroutine<void> monitor_scd4x(async_context_t *ctx) {
-    // I²C GPIO pins
-    const uint sda_pin = 20; // GP20, which is physical pin 26
-    const uint scl_pin = 21; // GP21, which is physical pin 27
-    // I²C clock rate
-    const uint clock_hz = 400 * 1000;
-
+picoro::Coroutine<void> monitor_sht3x(async_context_t *ctx) {
+    // I²C
     i2c_inst_t *const instance = i2c0;
+    const uint clock_hz = 400 * 1000;
     const uint actual_baudrate = i2c_init(instance, clock_hz);
     std::printf("The actual I2C baudrate is %u Hz\n", actual_baudrate);
+
+    const uint sda_pin = 0; // GP0, which is physical pin 1
+    const uint scl_pin = 1; // GP1, which is physical pin 2
+    gpio_set_function(sda_pin, GPIO_FUNC_I2C);
+    gpio_set_function(scl_pin, GPIO_FUNC_I2C);
+    gpio_pull_up(sda_pin);
+    gpio_pull_up(scl_pin);
+
+    picoro::sensirion::SHT3x sensor{ctx};
+    sensor.device.instance = instance;
+
+    for (;;) {
+      co_await picoro::sleep_for(ctx, std::chrono::seconds(2));
+      float celsius, percent;
+      if (int rc = co_await sensor.measure_single_shot_high_repeatability(&celsius, &percent)) {
+        std::printf("SHT30 error: \"%s\"}\n", pico_describe(rc));
+      } else {
+          std::printf("SHT30 celsius: %.1f humidity: %.1f%%\n", celsius, percent);
+      }
+    }
+}
+
+picoro::Coroutine<void> monitor_scd4x(async_context_t *ctx) {
+    // I²C
+    i2c_inst_t *const instance = i2c1;
+    const uint clock_hz = 400 * 1000;
+    const uint actual_baudrate = i2c_init(instance, clock_hz);
+    std::printf("The actual I2C baudrate is %u Hz\n", actual_baudrate);
+
+    const uint sda_pin = 18; // GP18, which is physical pin 24
+    const uint scl_pin = 19; // GP19, which is physical pin 25
     gpio_set_function(sda_pin, GPIO_FUNC_I2C);
     gpio_set_function(scl_pin, GPIO_FUNC_I2C);
     gpio_pull_up(sda_pin);
@@ -252,7 +280,7 @@ picoro::Coroutine<void> monitor_scd4x(async_context_t *ctx) {
         }
     }
 
-    {
+    /*{
         std::printf("Performing self test...\n");
         uint16_t status;
         rc = co_await sensor.perform_self_test(&status);
@@ -261,7 +289,7 @@ picoro::Coroutine<void> monitor_scd4x(async_context_t *ctx) {
         } else {
             std::printf("self test status: %d\n", status);
         }
-    }
+    }*/
 
     rc = co_await sensor.start_periodic_measurement();
     if (rc) {
@@ -311,12 +339,17 @@ picoro::Coroutine<void> wifi_connect(async_context_t *ctx, const char *SSID, con
         ~LEDGuard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false); }
     } led_guard;
 
+    std::printf("ctx = %p\n", ctx);
+    std::printf("cyw43 context = %p\n", cyw43_arch_async_context());
+    picoro::debug("About to put wifi chip into station mode.\n");
     cyw43_arch_enable_sta_mode();
+    picoro::debug("Finished putting wifi chip into station mode.\n");
     // const uint32_t ultra_performance_giga_chad_power_mode =
     //     cyw43_pm_value(CYW43_NO_POWERSAVE_MODE, 20, 1, 1, 1);
     // cyw43_wifi_pm(&cyw43_state, ultra_performance_giga_chad_power_mode);
     // cyw43_wifi_pm(&cyw43_state, CYW43_PERFORMANCE_PM);
     cyw43_wifi_pm(&cyw43_state, CYW43_AGGRESSIVE_PM);
+    picoro::debug("Finished configuring wifi power management.\n");
 
     picoro::debug("Connecting to WiFi...\n");
     int rc = cyw43_arch_wifi_connect_async(SSID, password, CYW43_AUTH_WPA2_AES_PSK);
@@ -436,7 +469,11 @@ picoro::Coroutine<void> networking(async_context_t *ctx) {
 picoro::Coroutine<void> coroutine_main(async_context_t *ctx) {
     co_await wait_for_usb_debug_attach(ctx, std::chrono::seconds(10));
     // Run the WiFi and server setup in the background.
-    // TODO broken for some reason: auto server = networking(ctx);
+    auto server = networking(ctx);
+
+    // Monitor the SHT30 temperature/humidity sensor in the background.
+    auto sensor = monitor_sht3x(ctx);
+
     // Loop forever reading sensor data.
     co_await monitor_scd4x(ctx);
 }
@@ -453,9 +490,9 @@ picoro::Coroutine<void> time_beacon(async_context_t *ctx) {
 int main() {
     stdio_init_all();
 
-    if (watchdog_caused_reboot()) {
-        printf("rebooted by watchdog\n");
-    }
+    // if (watchdog_caused_reboot()) {
+    //     printf("rebooted by watchdog\n");
+    // }
     // Watchdog is updated every second in `time_beacon`. If we miss five
     // updates, then watchdog will reset the board.
     // TODO: nah: const uint32_t timeout_ms = 5000;

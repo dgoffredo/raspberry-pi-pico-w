@@ -35,6 +35,7 @@ target_link_libraries(coroutines
         picoro_coroutine
         picoro_debug
         picoro_drivers_sensirion_scd4x
+        picoro_drivers_sensirion_sht3x
         picoro_event_loop
         picoro_sleep
         picoro_tcp
