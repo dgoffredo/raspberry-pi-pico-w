@@ -34,7 +34,8 @@ mkdir -p "$out"
 
 cd "$out"
 cmake \
+  -G Ninja \
   -DCMAKE_EXPORT_COMPILE_COMMANDS=1 \
   "-DCMAKE_BUILD_TYPE=$build_type" ..
-make -j "$(nproc)"
+ninja
 printf '\nBuild exited with status %s\n' "$?"
