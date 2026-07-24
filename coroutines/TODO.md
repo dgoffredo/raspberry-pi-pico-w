@@ -1,0 +1,11 @@
+- wifi registration over serial
+- NTP
+- clock display
+- actually update the display properly with real data
+- button battery so device can detect usb power loss and update the display before shutting down
+    - solder tiny mosfets onto breakout board
+    - electrically connect button battery
+    - mount button battery in box
+    - vbus sensing gpio
+    - power off the board from software
+

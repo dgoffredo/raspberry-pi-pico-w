@@ -20,30 +20,33 @@ Button button {
 };
 
 void Button::do_work(async_context_t*, async_when_pending_worker_t* worker) {
-  auto *button = reinterpret_cast<Button*>(worker);
-  std::printf("Button event %d with masks:", button->event_count);
-  absolute_time_t time = button->previous;
+  auto& button = *reinterpret_cast<Button*>(worker);
+  std::printf("Button event %d with masks:", button.event_count);
+  absolute_time_t time = button.previous;
   for (
       int i = 0;
-      button->next_read != button->next_write;
-      button->next_read = (button->next_read + 1) % std::size(button->events), ++i) {
-    auto new_time = button->events[button->next_read].when;
+      button.next_read != button.next_write;
+      button.next_read = (button.next_read + 1) % std::size(button.events), ++i) {
+    auto new_time = button.events[button.next_read].when;
     int millis = absolute_time_diff_us(time, new_time) / 1000;
-    auto mask = button->events[button->next_read].mask;
+    auto mask = button.events[button.next_read].mask;
     if (is_nil_time(time) || millis > 50) {
       std::printf(" [%d %lu]", millis, mask);
-      if (button->state == Button::up && (mask & 4)) {
-        button->state = Button::down;
-      } else if (button->state == Button::down && (mask & 8)) {
-        button->state = Button::up;
+      if (button.state == Button::up && (mask & 4)) {
+        button.state = Button::down;
+      } else if (button.state == Button::down && (mask & 8)) {
+        button.state = Button::up;
         // Consider this a button press.
         std::printf("!");
         // TODO: do thing
+        if (button.on_press) {
+          button.on_press();
+        }
       }
     }
     time = new_time;
   }
-  button->previous = time;
+  button.previous = time;
   std::printf("\n");
 }
 

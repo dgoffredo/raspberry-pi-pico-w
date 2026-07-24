@@ -4,6 +4,7 @@
 #include <pico/time.h>
 
 #include <cstdint>
+#include <functional>
 
 struct Button {
   async_when_pending_worker worker;
@@ -22,6 +23,8 @@ struct Button {
   unsigned next_read;
 
   enum { up, down } state;
+
+  std::function<void()> on_press;
 
   static void do_work(async_context_t*, async_when_pending_worker_t*);
 };

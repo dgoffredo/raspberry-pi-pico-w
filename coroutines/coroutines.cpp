@@ -61,7 +61,7 @@ const char *pico_describe(int error) {
 }
 
 struct Measurement {
-    unsigned sequence_number = 0;
+    int sequence_number = 0;
     uint16_t co2_ppm = 0;
     int32_t temperature_millicelsius = 0;
     int32_t relative_humidity_millipercent = 0;
@@ -101,7 +101,7 @@ int format_response(
         "Connection: close\r\n"
         "Content-Type: application/json\r\n"
         "\r\n"
-        "{\"sequence_number\": %u,"
+        "{\"sequence_number\": %d,"
         " \"CO2_ppm\": %hu,"
         " \"temperature_celsius\": %.1f,"
         " \"relative_humidity_percent\": %.1f,"
@@ -143,7 +143,7 @@ int format_response_chunk(
     #define LENGTH_PREFIX_FORMAT \
         "%X\r\n"
     #define CHUNK_FORMAT \
-        "{\"sequence_number\": %u," \
+        "{\"sequence_number\": %d," \
         " \"CO2_ppm\": %hu," \
         " \"temperature_celsius\": %.1f," \
         " \"relative_humidity_percent\": %.1f," \
@@ -229,13 +229,19 @@ picoro::Coroutine<void> monitor_sht3x(async_context_t *ctx) {
     picoro::sensirion::SHT3x sensor{ctx};
     sensor.device.instance = instance;
 
-    for (;;) {
+    for (int seq = -1;; --seq) {
       co_await picoro::sleep_for(ctx, std::chrono::seconds(2));
       float celsius, percent;
       if (int rc = co_await sensor.measure_single_shot_high_repeatability(&celsius, &percent)) {
         std::printf("SHT30 error: \"%s\"}\n", pico_describe(rc));
       } else {
           std::printf("SHT30 celsius: %.1f humidity: %.1f%%\n", celsius, percent);
+          broadcaster().publish(Measurement{
+            .sequence_number=seq,
+            .co2_ppm=0,
+            .temperature_millicelsius=int32_t(celsius*1000),
+            .relative_humidity_millipercent=int32_t(percent*1000),
+        });
       }
     }
 }
@@ -491,14 +497,14 @@ picoro::Coroutine<void> time_beacon(async_context_t *ctx) {
 int main() {
     stdio_init_all();
 
-    // if (watchdog_caused_reboot()) {
-    //     printf("rebooted by watchdog\n");
-    // }
+    if (watchdog_caused_reboot()) {
+        printf("rebooted by watchdog\n");
+    }
     // Watchdog is updated every second in `time_beacon`. If we miss five
     // updates, then watchdog will reset the board.
-    // TODO: nah: const uint32_t timeout_ms = 5000;
-    // TODO: nah: const bool pause_on_debug = true;
-    // TODO: nah: watchdog_enable(timeout_ms, pause_on_debug);
+    const uint32_t timeout_ms = 5000;
+    const bool pause_on_debug = true;
+    watchdog_enable(timeout_ms, pause_on_debug);
 
     async_context_poll_t context = {};
     bool succeeded = async_context_poll_init_with_defaults(&context);
@@ -509,6 +515,14 @@ int main() {
     async_context_t *const ctx = &context.core;
 
     // Set up the button.
+    button.on_press = []() {
+        broadcaster().publish(Measurement{
+            .sequence_number=0,
+            .co2_ppm=0,
+            .temperature_millicelsius=0,
+            .relative_humidity_millipercent=0,
+        });
+    };
     button.ctx = ctx;
     async_context_add_when_pending_worker(ctx, &button.worker);
     gpio_set_function(button.gpio, GPIO_FUNC_SIO);
@@ -527,7 +541,17 @@ int main() {
         return 1;
     }
 
-    run_event_loop(ctx, coroutine_main(ctx)/*, time_beacon(ctx)*/);
+    /*
+    std::printf("Pick a number!\n");
+    int number;
+    if (const int rc = std::scanf("%d", &number); rc == 1) {
+        std::printf("You chose the number %d.\n", number);
+    } else {
+        std::printf("scanf returned %d\n", rc);
+    }
+    */
+
+    run_event_loop(ctx, coroutine_main(ctx), time_beacon(ctx));
 
     // unreachable
     cyw43_arch_deinit();
