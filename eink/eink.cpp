@@ -3,6 +3,7 @@
 #include <adafruit/fonts/FreeSansBold18pt7b.h>
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
+#include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
 
@@ -16,10 +17,16 @@
 int main() {
   stdio_init_all();
 
+  bool success = status_led_init();
+  std::printf("status_led_init result: %d\n", int(success));
+
   // Wait for the host to attach to the USB terminal (i.e. ttyACM0).
-  // Give up after 10 seconds.
-  for (int i = 0; i < 10 && !tud_cdc_connected(); ++i) {
-    sleep_ms(1000);
+  // Give up after 4 seconds.
+  for (int i = 0; i < 4 && !tud_cdc_connected(); ++i) {
+    status_led_set_state(true);
+    sleep_ms(500);
+    status_led_set_state(false);
+    sleep_ms(500);
   }
   if (tud_cdc_connected()) {
     std::printf("Thanks for coming along.\n");
@@ -27,7 +34,7 @@ int main() {
 
   adafruit::ThinkInk_266_Grayscale4_MFGN eink;
   // Mono: flash-free Mode-2 partial updates of the live number.
-  eink.begin(adafruit::THINKINK_MONO);
+  eink.begin(adafruit::THINKINK_GRAYSCALE4);
 
   /*
   // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
@@ -77,6 +84,7 @@ int main() {
   eink.display();
   */
 
+  std::printf("The font takes up %d bytes.\n", int(sizeof font_subset_ttf));
   SFT_Font* font = sft_loadmem(font_subset_ttf, sizeof font_subset_ttf);
   if (font == nullptr) {
     std::printf("truetype: failed to load embedded font\n");
@@ -93,28 +101,36 @@ int main() {
     char co2[32];
     std::snprintf(co2, sizeof co2, "%d ppm CO₂", co2ppm);
     const dithered_text::TextLine lines[] = {
-        {co2, 36},
-        {"75°F", 36},
-        {"58% Humidity", 36},
+        {co2, 38},
+        {"75°F 12:34 PM", 38},
+        {"58% Humidity", 38},
     };
-    lay.marginX = 12;
-    lay.offsetY = 6;
-    lay.extraLeading = 0.25;
+    lay.marginX = 18;
+    lay.offsetY = 0; // 6;
+    lay.extraLeading = 0.25; // 0.25;
     eink.clearBuffer();
     dithered_text::render(
         font, eink.width(), eink.height(), lines, pal,
         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
   };
 
+  // Crisp rounding for the readout (no dither); threshold tuned by eye.
+  // const dithered_text::Layout kReadout{.dither = false, .roundUpThreshold = 0.55};
+  const dithered_text::Layout kReadout{.dither = false, .roundUpThreshold = 0.65};
+
+  const unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
+  std::printf("Grayscale\n");
+  drawReadout(grayscale, 1200, kReadout);
+  eink.display();
+  sleep_ms(5000);
+
   // Mono palette: 2 levels (paper + ink). The renderer deduces the level count
   // from the palette length, so 2-bit grayscale dithering stays available simply
   // by passing a 4-entry palette instead.
-  const unsigned mono[2] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
-
-  // Crisp rounding for the readout (no dither); threshold tuned by eye.
-  const dithered_text::Layout kReadout{.dither = false, .roundThreshold = 0.6};
+  const unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
   // Baseline: one full mono refresh, recorded as the differential-update baseline.
+  eink.begin(adafruit::THINKINK_MONO);
   std::printf("Baseline full refresh (1200 ppm)\n");
   drawReadout(mono, 1200, kReadout);
   eink.display();
@@ -127,9 +143,13 @@ int main() {
     const auto digit = []() { return std::rand() % 10; };
     const int v = digit() + digit()*10 + digit()*100 + digit()*1000;
     std::printf("Partial update: %d ppm\n", v);
-    stdio_flush();
     drawReadout(mono, v, kReadout);
-    eink.displayPartial();
+    if (i % 10 == 9) {
+      eink.display();
+      eink.snapshotDisplayed();
+    } else {
+      eink.displayPartial();
+    }
   }
 
   sft_freefont(font); // unreachable, but keeps the intent clear

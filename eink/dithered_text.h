@@ -47,6 +47,12 @@ namespace dithered_text {
 // ("paper") and kLevels-1 is the darkest ("ink").
 inline constexpr unsigned kLevels = 4;
 
+// Synthesized subscripts: when a subscript codepoint (U+2080..U+2089) has no
+// glyph, the base digit is rendered at this size and dropped by this much,
+// each as a fraction of the line's em size.
+inline constexpr double kSubscriptScale = 0.65;
+inline constexpr double kSubscriptDrop = 0.18;
+
 // One line of text to render.
 struct TextLine {
     const char* text; // UTF-8, NUL-terminated
@@ -65,11 +71,11 @@ struct Layout {
     //   dither = true  -> ordered (Bayer) dithering between adjacent levels.
     //                     Best for tonal fills / grayscale (many levels).
     //   dither = false -> each pixel rounds to the nearest level at
-    //                     `roundThreshold`. Crisp, no speckle -- best for text,
+    //                     `roundUpThreshold`. Crisp, no speckle -- best for text,
     //                     especially mono (2 levels). Lower the threshold to
     //                     darken/bolden (coverage is linear, not gamma'd).
     bool dither = true;
-    double roundThreshold = 0.5; // only used when dither == false; in (0, 1)
+    double roundUpThreshold = 0.5; // only used when dither == false; in (0, 1)
 };
 
 namespace detail {
@@ -103,11 +109,11 @@ constexpr std::array<std::array<int, Order>, Order> makeBayer()
 // [0, levels-1]. With `dither` the choice between the two nearest levels is made
 // by an ordered (Bayer) threshold keyed on absolute canvas coordinates, so the
 // pattern is continuous and position-stable across the image; without it, the
-// pixel rounds to the nearer level at `roundThreshold` (crisp, no dither).
+// pixel rounds to the nearer level at `roundUpThreshold` (crisp, no dither).
 template <std::size_t Order>
 inline unsigned toneLevel(const std::array<std::array<int, Order>, Order>& bayer,
                           unsigned coverage, unsigned x, unsigned y,
-                          unsigned levels, bool dither, double roundThreshold)
+                          unsigned levels, bool dither, double roundUpThreshold)
 {
     // Position coverage on the [0, levels-1] scale of output levels.
     const double scaled = coverage / 255.0 * (levels - 1);
@@ -118,7 +124,7 @@ inline unsigned toneLevel(const std::array<std::array<int, Order>, Order>& bayer
     // a fixed rounding threshold otherwise.
     const double threshold =
         dither ? (bayer[y % Order][x % Order] + 0.5) / (static_cast<double>(Order) * Order)
-               : roundThreshold;
+               : roundUpThreshold;
 
     unsigned level = lower + (frac > threshold ? 1u : 0u);
     if (level > levels - 1)
@@ -182,7 +188,7 @@ struct BoundingBox {
 //
 // The NUMBER OF TONE LEVELS is deduced from the palette's length: pass a
 // 2-entry palette for mono (paper + ink), a 4-entry palette for grayscale-4,
-// etc. Combine with Layout::dither / roundThreshold to pick dithering vs crisp
+// etc. Combine with Layout::dither / roundUpThreshold to pick dithering vs crisp
 // rounding (see Layout).
 //
 // BayerOrder (a power of two, default 4) is a template parameter so the matrix
@@ -238,10 +244,23 @@ auto render(SFT_Font* font,
         for (const char* p = line.text; *p != '\0'; /* advanced by decoder */) {
             const SFT_UChar cp = detail::nextCodepoint(p);
 
+            // sft_lookup returns .notdef (gid 0), not an error, for a missing
+            // codepoint -- so gid == 0 means "no glyph" here.
             SFT_Glyph gid;
-            if (sft_lookup(&sft, cp, &gid) < 0) {
-                continue; // no such glyph
+            double glyphScale = line.size;
+            double baselineDrop = 0.0;
+            if (sft_lookup(&sft, cp, &gid) < 0 || gid == 0) {
+                // No direct glyph. Subscript digit -> fall back to the base
+                // digit, shrunk and dropped. Anything else missing -> skip.
+                if (cp < 0x2080 || cp > 0x2089 ||
+                    sft_lookup(&sft, U'0' + (cp - 0x2080), &gid) < 0 || gid == 0) {
+                    continue;
+                }
+                glyphScale = line.size * kSubscriptScale;
+                baselineDrop = line.size * kSubscriptDrop;
             }
+            sft.xScale = glyphScale; // libschrift reads scale per call
+            sft.yScale = glyphScale;
 
             if (prev) {
                 SFT_Kerning k{};
@@ -271,7 +290,7 @@ auto render(SFT_Font* font,
                 }
                 // Top-left corner of the glyph image on the canvas.
                 const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
-                const int y0 = static_cast<int>(std::lround(baseline + gm.yOffset));
+                const int y0 = static_cast<int>(std::lround(baseline + baselineDrop + gm.yOffset));
 
                 lineStats[i].boundingBoxes.push_back({.x=x0, .y=y0, .width=gw, .height=gh});
 
@@ -291,7 +310,7 @@ auto render(SFT_Font* font,
 
                         const unsigned level =
                             detail::toneLevel(bayer, coverage, px, py, Levels,
-                                              layout.dither, layout.roundThreshold);
+                                              layout.dither, layout.roundUpThreshold);
                         if (level != 0) {
                             setPixel(px, py, palette[level]);
                         }
