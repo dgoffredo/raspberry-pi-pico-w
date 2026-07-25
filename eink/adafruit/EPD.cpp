@@ -69,12 +69,14 @@ EPD::EPD(int width, int height)
     constexpr unsigned pin_DC = 5; // GP5 (not using the SPI mode)
     constexpr unsigned pin_RST = 6; // GP6 (not using the SPI mode)
     constexpr unsigned pin_BUSY = 7; // GP7 (not using the SPI mode)
+    constexpr unsigned pin_ENABLE = 8; // GP8 (not using the SPI mode)
     // pin_MISO would be the RX pin (e.g. SPI0 RX GP0), but we're not using it.
 
   _cs_pin = pin_ECS;
   _reset_pin = pin_RST;
   _dc_pin = pin_DC;
   _busy_pin = pin_BUSY;
+  _enable_pin = pin_ENABLE;
 
     unsigned baudrate = 4000000;
     spi_init(_spi, baudrate);
@@ -104,6 +106,12 @@ EPD::EPD(int width, int height)
     gpio_init(pin_BUSY);
     gpio_set_dir(pin_BUSY, GPIO_IN);
 
+    // ENABLE: the Adafruit breakout board has a power regular and SRAM.
+    // Bringing the ENABLE pin low shuts off all power to the display and supporting circuitry.
+    gpio_init(pin_ENABLE);
+    gpio_put(pin_ENABLE, 1);
+    gpio_set_dir(pin_ENABLE, GPIO_OUT);
+
   buffer1_size = buffer2_size = 0;
   buffer1 = buffer2 = color_buffer = black_buffer = NULL;
 }
@@ -130,7 +138,7 @@ EPD::~EPD() {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void EPD::begin(bool reset) {
+void EPD::begin() {
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to not inverted
 
@@ -155,9 +163,7 @@ void EPD::begin(bool reset) {
   // }
 
   // Serial.println("hard reset");
-  if (reset) {
-    hardwareReset();
-  }
+  hardwareReset();
 
   // Serial.println("busy");
   // TODO: already did that
@@ -173,15 +179,16 @@ void EPD::begin(bool reset) {
 */
 /**************************************************************************/
 void EPD::hardwareReset() {
-  if (_reset_pin >= 0) {
-    // TODO: redundant: pinMode(_reset_pin, OUTPUT);
-    digitalWrite(_reset_pin, 1);
-    delay(10);
-    digitalWrite(_reset_pin, 0);
-    delay(10);
-    digitalWrite(_reset_pin, 1);
-    delay(10);
-  }
+  gpio_put(_enable_pin, 1);
+  delay(1);
+
+  // TODO: redundant: pinMode(_reset_pin, OUTPUT);
+  digitalWrite(_reset_pin, 1);
+  delay(10);
+  digitalWrite(_reset_pin, 0);
+  delay(10);
+  digitalWrite(_reset_pin, 1);
+  delay(10);
 }
 
 /**************************************************************************/

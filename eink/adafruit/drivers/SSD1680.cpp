@@ -118,6 +118,12 @@ SSD1680::SSD1680(int width, int height)
   _init();
 }
 
+SSD1680::~SSD1680() {
+  if (_prev_buffer) {
+    std::free(_prev_buffer);
+  }
+}
+
 void SSD1680::_init() {
   // Round the height up to a multiple of 8.
   const auto h = height() % 8 == 0 ? height() : height() + 8 - (height() % 8);
@@ -135,13 +141,9 @@ void SSD1680::_init() {
     @brief wait for busy signal to end
 */
 /**************************************************************************/
-void SSD1680::busy_wait(void) {
-  if (_busy_pin >= 0) {
-    while (digitalRead(_busy_pin)) { // wait for busy low
-      delay(10);
-    }
-  } else {
-    delay(BUSY_WAIT);
+void SSD1680::busy_wait() {
+  while (digitalRead(_busy_pin)) { // wait for busy low
+    delay(10);
   }
 }
 
@@ -151,8 +153,8 @@ void SSD1680::busy_wait(void) {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void SSD1680::begin(bool reset) {
-  EPD::begin(reset);
+void SSD1680::begin() {
+  EPD::begin();
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to un inverted
   powerDown();
@@ -170,10 +172,6 @@ void SSD1680::update() {
   EPD_command(SSD1680_DISP_CTRL2, buf, 1);
   EPD_command(SSD1680_MASTER_ACTIVATE);
   busy_wait();
-
-  if (_busy_pin <= -1) {
-    delay(1000);
-  }
 }
 
 /**************************************************************************/
@@ -237,16 +235,10 @@ void SSD1680::powerUp() {
 /**************************************************************************/
 void SSD1680::powerDown() {
   uint8_t buf[1];
-  // Only deep sleep if we can get out of it
-  if (_reset_pin >= 0) {
-    // deep sleep
-    buf[0] = 0x01;
-    EPD_command(SSD1680_DEEP_SLEEP, buf, 1);
-    delay(100);
-  } else {
-    EPD_command(SSD1680_SW_RESET);
-    busy_wait();
-  }
+  buf[0] = 0x01;
+  EPD_command(SSD1680_DEEP_SLEEP, buf, 1);
+  delay(100);
+  gpio_put(_enable_pin, 0);
 }
 
 /**************************************************************************/
@@ -311,21 +303,21 @@ void SSD1680::loadPartialWaveform() {
 /*!
     @brief flash-free Mode-2 differential update of the mono framebuffer
 
-    Unlike display(), this does NOT hardware-reset or re-run the full init/
-    waveform (that's what causes the full-screen flash). It assumes a prior
-    display() left the panel powered and that _prev_buffer holds the currently
-    shown image. It loads the new image into the BW bank (0x24) and the old
-    image into the RED bank (0x26); the SSD1680 Mode-2 waveform then drives only
-    the pixels that differ. Falls back to a full display() if no baseline exists.
+    Assumes a prior display() left the panel powered and that _prev_buffer holds the currently shown
+    image. It loads the new image into the BW bank (0x24) and the old image into the RED bank
+    (0x26); the SSD1680 Mode-2 waveform then drives only the pixels that differ. Falls back to a
+    full display() if no baseline exists.
 */
 /**************************************************************************/
-void SSD1680::displayPartial() {
+void SSD1680::displayPartial(bool sleep) {
   if (_prev_buffer == nullptr) {
     // No baseline to diff against — do a full refresh and record it.
-    display();
+    display(sleep);
     snapshotDisplayed();
     return;
   }
+
+  powerUp();
 
   uint8_t buf[4];
 
@@ -372,6 +364,10 @@ void SSD1680::displayPartial() {
 
   // The new image is now on the panel; it becomes the baseline for next time.
   snapshotDisplayed();
+
+  if (sleep) {
+    powerDown();
+  }
 }
 
 /**************************************************************************/

@@ -137,7 +137,7 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
   // the normal LUT is the full flushing refresh. Only meaningful in GRAYSCALE4.
   // void begin(thinkinkmode_t mode = THINKINK_GRAYSCALE4) {
   void begin(thinkinkmode_t mode = THINKINK_MONO) {
-    SSD1680::begin(true);
+    SSD1680::begin();
 
     inkmode = mode; // Preserve ink mode for ImageReader or others
 

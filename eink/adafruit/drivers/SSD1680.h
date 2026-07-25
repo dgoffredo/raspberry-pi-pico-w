@@ -45,8 +45,9 @@ extern const uint8_t ssd1680_fpc7519_init_code[];
 class SSD1680 : public EPD {
  public:
   SSD1680(int width, int height);
+  ~SSD1680();
 
-  void begin(bool reset = true);
+  void begin();
   void powerUp();
   void update();
   void powerDown();
@@ -59,7 +60,7 @@ class SSD1680 : public EPD {
   // Usage: do a normal full display() to lay down a clean baseline, call
   // snapshotDisplayed() to record it as the diff baseline, then for each
   // change redraw the framebuffer and call displayPartial().
-  void displayPartial();
+  void displayPartial(bool sleep = false);
 
   // Record the current framebuffer as "what's on the panel" — the baseline the
   // next displayPartial() diffs against. Call once after the baseline full
@@ -67,10 +68,6 @@ class SSD1680 : public EPD {
   void snapshotDisplayed();
 
  protected:
-  uint8_t writeRAMCommand(uint8_t index);
-  void setRAMAddress(uint16_t x, uint16_t y);
-  void busy_wait();
-  void loadPartialWaveform();
 
   int8_t _xram_offset = 1;
   uint8_t _display_update_val = 0xF4;
@@ -84,6 +81,11 @@ class SSD1680 : public EPD {
   uint8_t _partial_border = 0x80;
 
  private:
+  uint8_t writeRAMCommand(uint8_t index);
+  void setRAMAddress(uint16_t x, uint16_t y);
+  void busy_wait();
+  void loadPartialWaveform();
+
   void _init();
 };
 

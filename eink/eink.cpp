@@ -1,6 +1,5 @@
 #include <dithered_text.h>
 
-#include <adafruit/fonts/FreeSansBold18pt7b.h>
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
 #include <pico/status_led.h>
@@ -12,7 +11,12 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include <font-subset.inc>
+#include <fonts/comic-sans-bold.inc>
+#include <fonts/ubuntu-bold.inc>
+#include <fonts/lato-regular.inc>
+#include <fonts/lato-light.inc>
+#include <fonts/purisa.inc>
+#include <fonts/noto-serif-regular.inc>
 
 int main() {
   stdio_init_all();
@@ -37,31 +41,6 @@ int main() {
   eink.begin(adafruit::THINKINK_GRAYSCALE4);
 
   /*
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  eink.clearBuffer();
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  eink.setFont(&adafruit::FreeSansBold18pt7b);
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  // For a custom (GFXfont) font the cursor marks the text baseline, and
-  // glyphs extend upward from it. Start below the font's ascent so the
-  // whole line stays on-screen.
-  eink.setCursor(2, 36);
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  eink.setTextColor(adafruit::EPD_BLACK);
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  eink.print(
-    "Hello, world!\n"
-    "This is an eink display!\n"
-    "    :D");
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-  eink.display();
-  // std::printf("%s:%d\n", __FILE__, __LINE__); stdio_flush();
-
-  std::printf("Sleep!\n");
-  sleep_ms(3000);
-  */
-
-  /*
   std::printf("Rectangle!\n");
   eink.clearBuffer();
   eink.fillRect(eink.width() / 2, 0, eink.width() / 2, eink.height(), adafruit::EPD_BLACK);
@@ -84,8 +63,8 @@ int main() {
   eink.display();
   */
 
-  std::printf("The font takes up %d bytes.\n", int(sizeof font_subset_ttf));
-  SFT_Font* font = sft_loadmem(font_subset_ttf, sizeof font_subset_ttf);
+  std::printf("The font takes up %d bytes.\n", int(sizeof font_comic_sans_bold));
+  SFT_Font* font = sft_loadmem(font_comic_sans_bold, sizeof font_comic_sans_bold);
   if (font == nullptr) {
     std::printf("truetype: failed to load embedded font\n");
     for (;;) {
@@ -97,32 +76,89 @@ int main() {
   // Render the whole readout with a given CO2 value. `lay` selects the tone
   // mapping (dither vs crisp rounding + threshold). Templated on the palette so
   // the level count is deduced from it.
-  auto drawReadout = [&](const auto& pal, int co2ppm, dithered_text::Layout lay) {
+  auto drawReadout = [&](const auto& pal, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
     char co2[32];
     std::snprintf(co2, sizeof co2, "%d ppm CO₂", co2ppm);
+    char temp_and_time[32];
+    std::snprintf(temp_and_time, sizeof temp_and_time, "%d°F %d:%d PM", temperature, hours, minutes);
+    char humid[32];
+    std::snprintf(humid, sizeof humid, "%d%% Humidity", humidity);
+
+    // Font notes:
+    //
+    // /usr/share/fonts/truetype/msttcorefonts/Comic_Sans_MS_Bold.ttf
+    // size = 36
+    // marginX = 12
+    // offsetY = 0
+    // extraLeading = 0
+    // roundUpThreshold = 0.5
+    //
+    // /usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf
+    // size = 36
+    // marginX = 12
+    // offsetY = 6
+    // extraLeading = 0.25
+    // roundUpThreshold = 0.6
+    //
+    // /usr/share/fonts/truetype/lato/Lato-Light.ttf
+    // size = 38
+    // marginX = 14
+    // offsetY = 3
+    // extraLeading = 0
+    // roundUpThreshold = 0.45
+    //
+    // /usr/share/fonts/truetype/lato/Lato-Regular.ttf
+    // size = 38
+    // marginX = 14
+    // offsetY = 3
+    // extraLeading = 0
+    // roundUpThreshold = 0.6
+    //
+    // /usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf
+    // size = 36
+    // marginX = 14
+    // offsetY = 0
+    // extraLeading = 0
+    // roundUpThreshold = 0.4
+
+    // /usr/share/fonts/truetype/tlwg/Purisa.ttf
+    // size = 32
+    // marginX = 18
+    // offsetY = 0
+    // extraLeading = 0
+    // roundUpThreshold = 0.35
+    //
+
     const dithered_text::TextLine lines[] = {
-        {co2, 38},
-        {"75°F 12:34 PM", 38},
-        {"58% Humidity", 38},
+        {co2, 36},
+        {temp_and_time, 36},
+        {humid, 36},
     };
-    lay.marginX = 18;
-    lay.offsetY = 0; // 6;
-    lay.extraLeading = 0.25; // 0.25;
+    lay.marginX = 12;
+    lay.offsetY = 0;
+    lay.extraLeading = 0.0;
     eink.clearBuffer();
-    dithered_text::render(
+    return dithered_text::render(
         font, eink.width(), eink.height(), lines, pal,
         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
   };
 
   // Crisp rounding for the readout (no dither); threshold tuned by eye.
-  // const dithered_text::Layout kReadout{.dither = false, .roundUpThreshold = 0.55};
-  const dithered_text::Layout kReadout{.dither = false, .roundUpThreshold = 0.65};
+  const dithered_text::Layout kReadout{.dither = false, .roundUpThreshold = 0.5};
 
+  /*
   const unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
   std::printf("Grayscale\n");
-  drawReadout(grayscale, 1200, kReadout);
+  const auto lineStats = drawReadout(grayscale, kReadout, 1200);
+  for (const auto& [baselineY, boundingBoxes] : lineStats) {
+    eink.drawFastHLine(0, baselineY, eink.width(), adafruit::EPD_LIGHT);
+    for (const auto [x, y, width, height] : boundingBoxes) {
+      eink.drawRect(x, y, width, height, adafruit::EPD_LIGHT);
+    }
+  }
   eink.display();
   sleep_ms(5000);
+  */
 
   // Mono palette: 2 levels (paper + ink). The renderer deduces the level count
   // from the palette length, so 2-bit grayscale dithering stays available simply
@@ -132,23 +168,24 @@ int main() {
   // Baseline: one full mono refresh, recorded as the differential-update baseline.
   eink.begin(adafruit::THINKINK_MONO);
   std::printf("Baseline full refresh (1200 ppm)\n");
-  drawReadout(mono, 1200, kReadout);
-  eink.display();
+  drawReadout(mono, kReadout, 1200);
+  eink.display(true);
   eink.snapshotDisplayed();
 
-  // Partial-update ONLY the CO2 number, flash-free. Kept 4 digits wide so the
-  // "ppm CO₂" suffix doesn't shift.
-  for (int i = 0;; ++i) {
+  for (int i = 1;; ++i) {
+    const int threshold = (i * 5) % 100;
+    const dithered_text::Layout layout{.dither = false, .roundUpThreshold = threshold / 100.0};
     sleep_ms(1000);
-    const auto digit = []() { return std::rand() % 10; };
-    const int v = digit() + digit()*10 + digit()*100 + digit()*1000;
-    std::printf("Partial update: %d ppm\n", v);
-    drawReadout(mono, v, kReadout);
-    if (i % 10 == 9) {
-      eink.display();
+    // (const auto& pal, dithered_text::Layout lay, int co2ppm, int temperature, int hours, int minutes, int humidity)
+    // drawReadout(mono, kReadout, 1000 + rand() % 4000, 10 + std::rand() % 90, 10 + std::rand() % 50, 10 + std::rand() % 50, 10 + std::rand() % 90);
+    drawReadout(mono, layout, 1000 + rand() % 4000, threshold, 10 + std::rand() % 50, 10 + std::rand() % 50, threshold);
+    if (threshold == 0) {
+      std::printf("Full update\n");
+      eink.display(true);
       eink.snapshotDisplayed();
     } else {
-      eink.displayPartial();
+      std::printf("Partial update\n");
+      eink.displayPartial(true);
     }
   }
 

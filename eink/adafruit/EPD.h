@@ -66,7 +66,7 @@ class EPD : public GFX {
   EPD(int width, int height);
   ~EPD();
 
-  void begin(bool reset = true);
+  void begin();
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
   void clearBuffer();
   void clearDisplay();
@@ -128,10 +128,11 @@ class EPD : public GFX {
 
   spi_inst_t * _spi;
 
-  int16_t _dc_pin,                    ///< data/command pin
-      _reset_pin,                     ///< reset pin
-      _cs_pin,                        ///< chip select pin
-      _busy_pin;                      ///< busy pin
+  int16_t _dc_pin, ///< data/command pin
+      _reset_pin, ///< reset pin
+      _cs_pin, ///< chip select pin
+      _busy_pin, ///< busy pin
+      _enable_pin; ///< enable pin (breakout board power regulator)
 
   const uint8_t* _epd_init_code = NULL;
   const uint8_t* _epd_lut_code = NULL;
