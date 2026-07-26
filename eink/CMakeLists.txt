@@ -16,7 +16,7 @@ if(TARGET tinyusb_common_base)
         set_target_properties(tinyusb_common_base PROPERTIES SYSTEM ON)
 endif()
 
-add_compile_options(-Wall -Werror)
+add_compile_options(-Wall -Werror -Wno-psabi)
 
 include(cmake/AddFont.cmake)
 

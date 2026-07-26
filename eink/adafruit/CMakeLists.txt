@@ -12,6 +12,7 @@ target_include_directories(adafruit PUBLIC
 
 target_link_libraries(adafruit PUBLIC
         picoro_coroutine
+        picoro_gpio
         picoro_sleep
 
         pico_stdlib

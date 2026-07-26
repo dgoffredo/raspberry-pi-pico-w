@@ -1,6 +1,9 @@
 #include <adafruit/drivers/SSD1680.h>
 #include <adafruit/HAL.h>
 
+#include <picoro/gpio.h>
+
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -143,9 +146,39 @@ void SSD1680::_init() {
 */
 /**************************************************************************/
 picoro::Coroutine<void> SSD1680::busy_wait() {
-  while (digitalRead(_busy_pin)) { // wait for busy low
-    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
-  }
+  struct PinLow : public picoro::GPIOSubscriber {
+    async_context_t* const ctx;
+    const unsigned pin;
+    std::coroutine_handle<> continuation;
+
+    PinLow(async_context_t* ctx, unsigned pin) : ctx(ctx), pin(pin) {}
+
+    Result handle_events(std::span<const picoro::GPIOEvent> events) override {
+      if (std::ranges::any_of(events, [](const auto& event) { return event.mask & GPIO_IRQ_EDGE_FALL; })) {
+        continuation.resume(); // destroys `*this`
+        return remove_me;
+      }
+      return keep_me;
+    }
+
+    bool await_ready() {
+      picoro::gpio_subscribe(ctx, pin, *this);
+      const bool ready = !digitalRead(pin);
+      if (ready) {
+        picoro::gpio_unsubscribe(pin, *this);
+      }
+      return ready;
+    }
+
+    void await_suspend(std::coroutine_handle<> then) {
+      continuation = then;
+    }
+
+    void await_resume() {}
+  };
+
+  // wait for busy pin to go low
+  co_await PinLow(_ctx, _busy_pin);
 }
 
 /**************************************************************************/
