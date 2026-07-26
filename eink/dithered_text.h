@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <vector>
 
 namespace dithered_text {
@@ -211,7 +212,8 @@ auto render(SFT_Font* font,
         double baselineY;
         std::vector<BoundingBox> boundingBoxes;
     };
-    std::array<LineStats, std::size(lines)> lineStats;
+    // `std::extent_v`, not `std::size`. See <https://github.com/llvm/llvm-project/issues/132825>.
+    std::array<LineStats, std::extent_v<TextLines>> lineStats;
     constexpr auto bayer = detail::makeBayer<BayerOrder>();
     std::vector<std::uint8_t> glyphBuf; // reused across glyphs to avoid churn
 

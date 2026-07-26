@@ -53,7 +53,7 @@
   const FontInfo* font_info = nullptr;
   SFT_Font* font = nullptr;
 
-  const auto load_next_font = []() {
+  void load_next_font() {
     if (font) {
       sft_freefont(font);
     }
@@ -67,12 +67,12 @@
         sleep_ms(100);
       }
     }
-  };
+  }
 
   // Render the whole readout with a given CO2 value. `lay` selects the tone
   // mapping (dither vs crisp rounding + threshold). Templated on the palette so
   // the level count is deduced from it.
-  auto drawReadout = [](adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
+  auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
     char co2[32];
     std::snprintf(co2, sizeof co2, "%d ppm CO₂", co2ppm);
     char temp_and_time[32];
@@ -93,7 +93,7 @@
     return dithered_text::render(
         font, eink.width(), eink.height(), lines, pal,
         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
-  };
+  }
 
 picoro::Coroutine<void> monitor_button(async_context_t* ctx) {
   class Button : public picoro::GPIOSubscriber {
