@@ -60,6 +60,7 @@ set_source_files_properties(eink.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 add_subdirectory(adafruit)
+add_subdirectory(picoro)
 
 target_link_libraries(eink
         adafruit
@@ -69,6 +70,11 @@ target_link_libraries(eink
         font_noto_serif_regular
         font_purisa
         font_ubuntu_bold
+
+        picoro_coroutine
+        picoro_event_loop
+        picoro_gpio
+        picoro_sleep
 
         pico_status_led
         pico_stdlib

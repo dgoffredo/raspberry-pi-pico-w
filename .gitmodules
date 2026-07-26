@@ -34,3 +34,6 @@
 [submodule "eink/libschrift"]
 	path = eink/libschrift
 	url = git@github.com:dgoffredo/libschrift.git
+[submodule "eink/picoro"]
+	path = eink/picoro
+	url = git@github.com:dgoffredo/picoro
