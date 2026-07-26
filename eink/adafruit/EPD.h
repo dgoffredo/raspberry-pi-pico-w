@@ -23,6 +23,9 @@
 
 #include <adafruit/GFX.h>
 
+#include <picoro/coroutine.h>
+#include <picoro/sleep.h>
+
 #include <hardware/spi.h>
 
 namespace adafruit {
@@ -63,16 +66,16 @@ typedef enum {
 /**************************************************************************/
 class EPD : public GFX {
  public:
-  EPD(int width, int height);
+  EPD(int width, int height, async_context_t* ctx);
   ~EPD();
 
-  void begin();
+  picoro::Coroutine<void> begin();
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
   void clearBuffer();
-  void clearDisplay();
+  picoro::Coroutine<void> clearDisplay();
   void setBlackBuffer(int8_t index, bool inverted);
   void setColorBuffer(int8_t index, bool inverted);
-  void display(bool sleep = false);
+  picoro::Coroutine<void> display(bool sleep = false);
 
   thinkinkmode_t getMode() {
     return inkmode;
@@ -102,29 +105,35 @@ class EPD : public GFX {
   /**************************************************************************/
   virtual void setRAMAddress(uint16_t x, uint16_t y) = 0;
 
-  virtual void busy_wait() = 0;
+  virtual picoro::Coroutine<void> busy_wait() = 0;
 
   /**************************************************************************/
   /*!
     @brief start up the display
   */
   /**************************************************************************/
-  virtual void powerUp() = 0;
+  virtual picoro::Coroutine<void> powerUp() = 0;
 
   /**************************************************************************/
   /*!
     @brief signal the display to update
   */
   /**************************************************************************/
-  virtual void update() = 0;
+  virtual picoro::Coroutine<void> update() = 0;
 
   /**************************************************************************/
   /*!
     @brief wind down the display
   */
   /**************************************************************************/
-  virtual void powerDown() = 0;
-  void hardwareReset();
+  virtual picoro::Coroutine<void> powerDown() = 0;
+  picoro::Coroutine<void> hardwareReset();
+  picoro::Coroutine<void> EPD_commandList(const uint8_t* init_code);
+
+  // The event loop this display's coroutines suspend into. Set once, at
+  // construction, and read by every `co_await picoro::sleep_for(_ctx, ...)`
+  // call in this hierarchy.
+  async_context_t* _ctx;
 
   spi_inst_t * _spi;
 
@@ -156,7 +165,6 @@ class EPD : public GFX {
   uint8_t*
       black_buffer; ///< the pointer to the black buffer if using on-chip ram
 
-  void EPD_commandList(const uint8_t* init_code);
   void EPD_command(uint8_t c, const uint8_t* buf, uint16_t len);
   uint8_t EPD_command(uint8_t c, bool end = true);
   void EPD_data(const uint8_t* buf, uint16_t len);

@@ -44,13 +44,13 @@ extern const uint8_t ssd1680_fpc7519_init_code[];
 /**************************************************************************/
 class SSD1680 : public EPD {
  public:
-  SSD1680(int width, int height);
+  SSD1680(int width, int height, async_context_t* ctx);
   ~SSD1680();
 
-  void begin();
-  void powerUp();
-  void update();
-  void powerDown();
+  picoro::Coroutine<void> begin();
+  picoro::Coroutine<void> powerUp();
+  picoro::Coroutine<void> update();
+  picoro::Coroutine<void> powerDown();
 
   // --- Partial (Mode-2 differential) update -----------------------------
   // Flash-free update of the mono framebuffer: the SSD1680 diffs the "new"
@@ -60,7 +60,7 @@ class SSD1680 : public EPD {
   // Usage: do a normal full display() to lay down a clean baseline, call
   // snapshotDisplayed() to record it as the diff baseline, then for each
   // change redraw the framebuffer and call displayPartial().
-  void displayPartial(bool sleep = false);
+  picoro::Coroutine<void> displayPartial(bool sleep = false);
 
   // Record the current framebuffer as "what's on the panel" — the baseline the
   // next displayPartial() diffs against. Call once after the baseline full
@@ -83,7 +83,7 @@ class SSD1680 : public EPD {
  private:
   uint8_t writeRAMCommand(uint8_t index);
   void setRAMAddress(uint16_t x, uint16_t y);
-  void busy_wait();
+  picoro::Coroutine<void> busy_wait();
   void loadPartialWaveform();
 
   void _init();

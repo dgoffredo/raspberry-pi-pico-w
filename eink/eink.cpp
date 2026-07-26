@@ -29,8 +29,6 @@
 #include <fonts/noto-serif-regular.inc>
 
 
-  adafruit::ThinkInk_266_Grayscale4_MFGN eink;
-
   const unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
   const unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
@@ -47,7 +45,7 @@
     {.ttf = font_comic_sans_bold, .size = 36, .marginX = 12, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.5},
     {.ttf = font_lato_light, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.45},
     {.ttf = font_lato_regular, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.6},
-    {.ttf = font_noto_serif_regular, .size = 36, .marginX = 14, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.4},
+    {.ttf = font_noto_serif_regular, .size = 36, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.4},
     {.ttf = font_purisa, .size = 32, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.35},
     {.ttf = font_ubuntu_bold, .size = 36, .marginX = 12, .offsetY = 6, .extraLeading = 0.25, .roundUpThreshold = 0.6},
   };
@@ -74,7 +72,7 @@
   // Render the whole readout with a given CO2 value. `lay` selects the tone
   // mapping (dither vs crisp rounding + threshold). Templated on the palette so
   // the level count is deduced from it.
-  auto drawReadout = [](const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
+  auto drawReadout = [](adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
     char co2[32];
     std::snprintf(co2, sizeof co2, "%d ppm CO₂", co2ppm);
     char temp_and_time[32];
@@ -146,12 +144,35 @@ picoro::Coroutine<void> monitor_button(async_context_t* ctx) {
 
   picoro::gpio_subscribe(ctx, button.gpio, button);
 
-  for (;;) {
+  // Constructed here, rather than as a global, so a real `async_context_t*`
+  // exists by the time the panel's coroutines need one.
+  adafruit::ThinkInk_266_Grayscale4_MFGN eink(ctx);
+
+  load_next_font();
+  co_await eink.begin(adafruit::THINKINK_MONO);
+  int co2 = 1200;
+  drawReadout(eink, mono, font, dithered_text::Layout{.dither = false}, co2);
+  co_await eink.display(true);
+  eink.snapshotDisplayed();
+  for (;; co2 += 7) {
     co_await button;
     std::cout << "You pressed the button.\n";
     load_next_font();
-    drawReadout(mono, font, dithered_text::Layout{.dither = false}, 1200);
-    eink.displayPartial(true);
+    // co_await eink.begin(adafruit::THINKINK_GRAYSCALE4);
+    // drawReadout(eink, grayscale, font, dithered_text::Layout{.dither = true}, 1200);
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither = false}, co2);
+    // co_await eink.display(true);
+    co_await eink.displayPartial(true);
+    // eink.snapshotDisplayed();
+
+    // co_await eink.begin(adafruit::THINKINK_MONO);
+    /*
+    for (int co2 : {1234, 42, 0}) {
+      co_await picoro::sleep_for(ctx, std::chrono::seconds(1));
+      drawReadout(eink, mono, font, dithered_text::Layout{.dither = false}, co2);
+      co_await eink.displayPartial(true);
+    }
+    */
   }
 }
 
@@ -173,13 +194,14 @@ int main() {
     std::printf("Thanks for coming along.\n");
   }
 
+  /*
   load_next_font();
 
   eink.begin(adafruit::THINKINK_MONO);
   drawReadout(mono, font, dithered_text::Layout{.dither = false}, 1200);
   eink.display(true);
   eink.snapshotDisplayed();
-  /*
+
   eink.begin(adafruit::THINKINK_GRAYSCALE4);
   std::printf("Grayscale\n");
   const auto lineStats = drawReadout(grayscale, font, dithered_text::Layout{.dither = true}, 1200);

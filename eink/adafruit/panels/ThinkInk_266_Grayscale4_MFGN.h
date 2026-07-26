@@ -119,8 +119,8 @@ static const uint8_t ti_266mfgn_gray4_lut_code[] = {
 
 class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
  public:
-  ThinkInk_266_Grayscale4_MFGN()
-      : SSD1680(296, 152) {}
+  explicit ThinkInk_266_Grayscale4_MFGN(async_context_t* ctx)
+      : SSD1680(296, 152, ctx) {}
 
   // Index of the WRITE_BORDER argument byte in ti_266mfgn_gray4_init_code.
   static constexpr int kGray4BorderIndex = 14;
@@ -136,8 +136,8 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
   // LUT paints 4 levels from a white baseline with no flash (see the LUT above);
   // the normal LUT is the full flushing refresh. Only meaningful in GRAYSCALE4.
   // void begin(thinkinkmode_t mode = THINKINK_GRAYSCALE4) {
-  void begin(thinkinkmode_t mode = THINKINK_MONO) {
-    SSD1680::begin();
+  picoro::Coroutine<void> begin(thinkinkmode_t mode = THINKINK_MONO) {
+    co_await SSD1680::begin();
 
     inkmode = mode; // Preserve ink mode for ImageReader or others
 
@@ -190,7 +190,7 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
 
     setRotation(0);
 
-    powerDown();
+    co_await powerDown();
   }
 };
 

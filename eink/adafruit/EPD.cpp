@@ -39,6 +39,7 @@
 #include <hardware/spi.h>
 #include <pico/stdlib.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,8 +59,8 @@ namespace adafruit {
     @param BUSY the busy pin to use
 */
 /**************************************************************************/
-EPD::EPD(int width, int height)
-    : GFX(width, height), _spi(spi0) {
+EPD::EPD(int width, int height, async_context_t* ctx)
+    : GFX(width, height), _ctx(ctx), _spi(spi0) {
     // See <https://learn.adafruit.com/adafruit-eink-display-breakouts/pinouts#eink-breakout-friend-3031132>.
     // Remember that these are the GP pin numbers, not the physical pin numbers.
     constexpr unsigned pin_CS = 1; // SPI0 CSn GP1
@@ -138,7 +139,7 @@ EPD::~EPD() {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void EPD::begin() {
+picoro::Coroutine<void> EPD::begin() {
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to not inverted
 
@@ -163,7 +164,7 @@ void EPD::begin() {
   // }
 
   // Serial.println("hard reset");
-  hardwareReset();
+  co_await hardwareReset();
 
   // Serial.println("busy");
   // TODO: already did that
@@ -178,17 +179,17 @@ void EPD::begin() {
     @brief reset Perform a hardware reset
 */
 /**************************************************************************/
-void EPD::hardwareReset() {
+picoro::Coroutine<void> EPD::hardwareReset() {
   gpio_put(_enable_pin, 1);
-  delay(1);
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(1));
 
   // TODO: redundant: pinMode(_reset_pin, OUTPUT);
   digitalWrite(_reset_pin, 1);
-  delay(10);
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
   digitalWrite(_reset_pin, 0);
-  delay(10);
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
   digitalWrite(_reset_pin, 1);
-  delay(10);
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
 }
 
 /**************************************************************************/
@@ -308,12 +309,12 @@ void EPD::writeRAMFramebufferToEPD(uint8_t* framebuffer,
     @brief Transfer the data stored in the buffer(s) to the display
 */
 /**************************************************************************/
-void EPD::display(bool sleep) {
+picoro::Coroutine<void> EPD::display(bool sleep) {
 #ifdef EPD_DEBUG
   Serial.println("  Powering Up");
 #endif
 
-  powerUp();
+  co_await powerUp();
 
 #ifdef EPD_DEBUG
   Serial.println("  Set RAM address");
@@ -329,7 +330,7 @@ void EPD::display(bool sleep) {
 
   if (buffer2_size != 0) {
     // oh there's another buffer eh?
-    delay(2);
+    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(2));
 
     // Set X & Y ram counters
     setRAMAddress(0, 0);
@@ -340,13 +341,13 @@ void EPD::display(bool sleep) {
 #ifdef EPD_DEBUG
   Serial.println("  Update");
 #endif
-  update();
+  co_await update();
 
   if (sleep) {
 #ifdef EPD_DEBUG
     Serial.println("  Powering Down");
 #endif
-    powerDown();
+    co_await powerDown();
   }
 }
 
@@ -411,18 +412,18 @@ void EPD::clearBuffer() {
     @brief clear the display twice to remove any spooky ghost images
 */
 /**************************************************************************/
-void EPD::clearDisplay() {
+picoro::Coroutine<void> EPD::clearDisplay() {
   clearBuffer();
-  display();
-  delay(100);
-  display();
+  co_await display();
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(100));
+  co_await display();
 }
 
 /**************************************************************************/
 /*!
  */
 /**************************************************************************/
-void EPD::EPD_commandList(const uint8_t* init_code) {
+picoro::Coroutine<void> EPD::EPD_commandList(const uint8_t* init_code) {
   uint8_t buf[250];
 
   while (init_code[0] != 0xFE) {
@@ -431,8 +432,8 @@ void EPD::EPD_commandList(const uint8_t* init_code) {
     uint8_t num_args = init_code[0];
     init_code++;
     if (cmd == 0xFF) {
-      busy_wait();
-      delay(num_args);
+      co_await busy_wait();
+      co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(num_args));
       continue;
     }
     if (num_args > sizeof(buf)) {

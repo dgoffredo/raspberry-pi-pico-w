@@ -11,6 +11,9 @@ target_include_directories(adafruit PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 target_link_libraries(adafruit PUBLIC
+        picoro_coroutine
+        picoro_sleep
+
         pico_stdlib
         pico_time
         hardware_gpio

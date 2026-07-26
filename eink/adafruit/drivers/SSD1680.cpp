@@ -1,6 +1,7 @@
 #include <adafruit/drivers/SSD1680.h>
 #include <adafruit/HAL.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 
@@ -113,8 +114,8 @@ const uint8_t ssd1680_fpc7519_init_code[] {
   EPD(int width, int height, int16_t DC, int16_t RST, int16_t CS, int16_t BUSY);
 */
 /**************************************************************************/
-SSD1680::SSD1680(int width, int height)
-    : EPD(width, height) {
+SSD1680::SSD1680(int width, int height, async_context_t* ctx)
+    : EPD(width, height, ctx) {
   _init();
 }
 
@@ -141,9 +142,9 @@ void SSD1680::_init() {
     @brief wait for busy signal to end
 */
 /**************************************************************************/
-void SSD1680::busy_wait() {
+picoro::Coroutine<void> SSD1680::busy_wait() {
   while (digitalRead(_busy_pin)) { // wait for busy low
-    delay(10);
+    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
   }
 }
 
@@ -153,11 +154,11 @@ void SSD1680::busy_wait() {
     @param reset if true the reset pin will be toggled.
 */
 /**************************************************************************/
-void SSD1680::begin() {
-  EPD::begin();
+picoro::Coroutine<void> SSD1680::begin() {
+  co_await EPD::begin();
   setBlackBuffer(0, true);  // black defaults to inverted
   setColorBuffer(1, false); // red defaults to un inverted
-  powerDown();
+  co_await powerDown();
 }
 
 /**************************************************************************/
@@ -165,13 +166,13 @@ void SSD1680::begin() {
     @brief signal the display to update
 */
 /**************************************************************************/
-void SSD1680::update() {
+picoro::Coroutine<void> SSD1680::update() {
   uint8_t buf[1];
 
   buf[0] = _display_update_val; // varies for mono vs gray4 mode
   EPD_command(SSD1680_DISP_CTRL2, buf, 1);
   EPD_command(SSD1680_MASTER_ACTIVATE);
-  busy_wait();
+  co_await busy_wait();
 }
 
 /**************************************************************************/
@@ -179,12 +180,12 @@ void SSD1680::update() {
     @brief start up the display
 */
 /**************************************************************************/
-void SSD1680::powerUp() {
+picoro::Coroutine<void> SSD1680::powerUp() {
   uint8_t buf[5];
 
-  hardwareReset();
-  delay(100);
-  busy_wait();
+  co_await hardwareReset();
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(100));
+  co_await busy_wait();
 
   const uint8_t* init_code;
 
@@ -196,7 +197,7 @@ void SSD1680::powerUp() {
     _display_update_val = 0xc7;
   }
 
-  EPD_commandList(init_code);
+  co_await EPD_commandList(init_code);
 
   uint8_t height = HEIGHT;
   if ((height % 8) != 0) {
@@ -218,7 +219,7 @@ void SSD1680::powerUp() {
   // Apply caller-supplied LUT override if set (takes precedence over embedded
   // LUT)
   if (_epd_lut_code) {
-    EPD_commandList(_epd_lut_code);
+    co_await EPD_commandList(_epd_lut_code);
   }
 
   // Set display size and driver output control
@@ -233,11 +234,11 @@ void SSD1680::powerUp() {
     @brief wind down the display
 */
 /**************************************************************************/
-void SSD1680::powerDown() {
+picoro::Coroutine<void> SSD1680::powerDown() {
   uint8_t buf[1];
   buf[0] = 0x01;
   EPD_command(SSD1680_DEEP_SLEEP, buf, 1);
-  delay(100);
+  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(100));
   gpio_put(_enable_pin, 0);
 }
 
@@ -309,15 +310,15 @@ void SSD1680::loadPartialWaveform() {
     full display() if no baseline exists.
 */
 /**************************************************************************/
-void SSD1680::displayPartial(bool sleep) {
+picoro::Coroutine<void> SSD1680::displayPartial(bool sleep) {
   if (_prev_buffer == nullptr) {
     // No baseline to diff against — do a full refresh and record it.
-    display(sleep);
+    co_await display(sleep);
     snapshotDisplayed();
-    return;
+    co_return;
   }
 
-  powerUp();
+  co_await powerUp();
 
   uint8_t buf[4];
 
@@ -360,13 +361,13 @@ void SSD1680::displayPartial(bool sleep) {
   buf[0] = 0xCC;
   EPD_command(SSD1680_DISP_CTRL2, buf, 1);
   EPD_command(SSD1680_MASTER_ACTIVATE);
-  busy_wait();
+  co_await busy_wait();
 
   // The new image is now on the panel; it becomes the baseline for next time.
   snapshotDisplayed();
 
   if (sleep) {
-    powerDown();
+    co_await powerDown();
   }
 }
 
