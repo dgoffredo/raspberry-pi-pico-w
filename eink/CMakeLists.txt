@@ -76,7 +76,7 @@ target_link_libraries(eink
         picoro_gpio
         picoro_sleep
 
-        pico_status_led
+        # pico_status_led
         pico_stdlib
         pico_time
 

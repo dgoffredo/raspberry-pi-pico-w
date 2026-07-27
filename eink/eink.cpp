@@ -9,7 +9,7 @@
 #include <picoro/sleep.h>
 
 #include <pico/async_context_poll.h>
-#include <pico/status_led.h>
+// #include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
 
@@ -44,7 +44,7 @@ const FontInfo fonts[] = {
   {.ttf = font_lato_light, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.45},
   {.ttf = font_lato_regular, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.6},
   {.ttf = font_noto_serif_regular, .size = 36, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.4},
-  {.ttf = font_purisa, .size = 32, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.35},
+  {.ttf = font_purisa, .size = 32, .marginX = 14, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.45},
   {.ttf = font_ubuntu_bold, .size = 36, .marginX = 12, .offsetY = 6, .extraLeading = 0.25, .roundUpThreshold = 0.6},
 };
 
@@ -67,10 +67,17 @@ void load_next_font() {
   }
 }
 
+int co2 = 800;
+int temperature = 75;
+int hours = 12;
+int minutes = 33;
+enum Meridiem {AM, PM} meridiem = PM;
+int humidity = 56;
+
 // Render the whole readout with a given CO2 value. `lay` selects the tone
 // mapping (dither vs crisp rounding + threshold). Templated on the palette so
 // the level count is deduced from it.
-auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, int humidity = 58) {
+auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, Meridiem meridiem = PM, int humidity = 58) {
   using dithered_text::appendFixedWidthDigits;
 
   // Fixed-width digit fields (see dithered_text.h) so a changing reading
@@ -85,7 +92,7 @@ auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, 
   p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, unsigned(hours), 2);
   p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, ":");
   p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, unsigned(minutes), 2, /*zeroFill=*/true);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " PM");
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " %s", meridiem == AM ? "AM" : "PM");
 
   char humid[32];
   p = appendFixedWidthDigits(humid, humid + sizeof humid, unsigned(humidity), 2);
@@ -106,11 +113,17 @@ auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, 
       [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
 }
 
-int co2 = 800;
-int temperature = 75;
-int hours = 12;
-int minutes = 33;
-int humidity = 56;
+picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, adafruit::ThinkInk_266_Grayscale4_MFGN& eink) {
+  Button button({.ctx = ctx, .gpio_pin = 14});
+  for (;;) {
+    co_await button;
+    std::cout << "You pressed the third button.\n";
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
+    co_await eink.display(true);
+    eink.snapshotDisplayed();
+    std::cout << "Done refreshing display.\n";
+  }
+}
 
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, adafruit::ThinkInk_266_Grayscale4_MFGN& eink) {
   Button button({.ctx = ctx, .gpio_pin = 15});
@@ -118,7 +131,7 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, adafruit::Thin
     co_await button;
     std::cout << "You pressed the other button.\n";
     load_next_font();
-    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, humidity);
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
     co_await eink.display(true);
     eink.snapshotDisplayed();
     std::cout << "Done refreshing font.\n";
@@ -130,7 +143,7 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
 
   load_next_font();
   co_await eink.begin(adafruit::THINKINK_MONO);
-  drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, humidity);
+  drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
   co_await eink.display(true);
   eink.snapshotDisplayed();
   for (;;) {
@@ -143,8 +156,9 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
     temperature = std::rand() % 100;
     hours = std::rand() % 12 + 1;
     minutes = std::rand() % 60;
+    meridiem = std::rand() % 2 ? PM : AM;
     humidity = std::rand() % 100;
-    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, humidity);
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
     // co_await eink.display(true);
     co_await eink.displayPartial(true);
     std::cout << "Done refreshing data.\n";
@@ -164,15 +178,15 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
 int main() {
   stdio_init_all();
 
-  bool success = status_led_init();
-  std::printf("status_led_init result: %d\n", int(success));
+  // bool success = status_led_init();
+  // std::printf("status_led_init result: %d\n", int(success));
 
   // Wait for the host to attach to the USB terminal (i.e. ttyACM0).
   // Give up after 4 seconds.
   for (int i = 0; i < 4 && !tud_cdc_connected(); ++i) {
-    status_led_set_state(true);
+    // status_led_set_state(true);
     sleep_ms(500);
-    status_led_set_state(false);
+    // status_led_set_state(false);
     sleep_ms(500);
   }
   if (tud_cdc_connected()) {
@@ -238,7 +252,10 @@ int main() {
 
   async_context_t *const ctx = &context.core;
   adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx};
-  picoro::run_event_loop(ctx, monitor_data_button(ctx, eink), monitor_font_button(ctx, eink));
+  picoro::run_event_loop(ctx,
+    monitor_data_button(ctx, eink),
+    monitor_font_button(ctx, eink),
+    monitor_refresh_button(ctx, eink));
 
   sft_freefont(font);
 }

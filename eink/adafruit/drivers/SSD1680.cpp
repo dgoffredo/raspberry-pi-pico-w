@@ -150,10 +150,6 @@ void SSD1680::_init() {
 */
 /**************************************************************************/
 picoro::Coroutine<void> SSD1680::busy_wait() {
-  // Temporarily bypassed to test whether the GPIOSubscriber-based wait below
-  // is implicated in the sleep_for hang -- see conversation with Claude,
-  // 2026-07-26. Restore this once that's settled.
-  /*
   struct PinLow : public picoro::GPIOSubscriber {
     async_context_t* const ctx;
     const unsigned pin;
@@ -189,13 +185,14 @@ picoro::Coroutine<void> SSD1680::busy_wait() {
   picoro::debug("Waiting for busy pin to go low.\n");
   co_await PinLow(_ctx, _busy_pin);
   picoro::debug("Busy pin went low.\n");
-  */
 
+  /*
   picoro::debug("Waiting for busy pin to go low.\n");
   while (digitalRead(_busy_pin)) {
     co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
   }
   picoro::debug("Busy pin went low.\n");
+  */
 }
 
 /**************************************************************************/

@@ -1,0 +1,139 @@
+# The intermittent button hang (July 2026)
+
+## Symptoms
+
+Press either button (data on GP18, font on GP15) and sometimes nothing happens.
+The display doesn't update and the program appears dead. It isn't: press a
+button again and everything catches up at once, including the update that was
+supposed to happen the first time. The `Button` awaiter latches one pending
+press, so you get two updates in a row.
+
+Tracing every `co_await` (the `#define co_await picoro::debug(...), co_await`
+hack in `EPD.cpp` and `SSD1680.cpp`) put the stall at `EPD.cpp:186`, the first
+`picoro::sleep_for` inside `EPD::hardwareReset()`, reached via
+`displayPartial() -> powerUp() -> hardwareReset()`. Always a `sleep_for`, never
+a `busy_wait`.
+
+Printing `context->next_time` each time round the event loop showed the timer
+was registered and the deadline was sane, counting down normally:
+
+```
+} next_time in 9938 us
+{} next_time in 9479 us
+{} next_time in 7583 us
+```
+
+and then the loop stopped printing `{` altogether — so it was blocked inside
+`async_context_wait_for_work_ms`, not spinning. Adding a print to
+`Sleep::on_expire` confirmed the timer never fired.
+
+Replacing the GPIO-interrupt `busy_wait()` with a `digitalRead` + 10 ms
+`sleep_for` polling loop made the hang go away. Replacing the event loop's
+`async_context_wait_for_work_ms` with a bare busy-poll also made it go away.
+
+## What was changed
+
+Four commits, all of which stand on their own regardless of the eventual
+resolution.
+
+This repo:
+
+- `13d032b` — `adafruit/EPD.cpp`: pull up BUSY. The old comment said "push-pull
+  driven, no pull", which is true only while the panel is powered. `powerDown()`
+  drops `_enable_pin`, cutting the breakout's regulator, after which nothing
+  drives BUSY at all. A floating input with edge interrupts armed on it is a
+  wakeup generator.
+
+`picoro` submodule (branch `gpio`):
+
+- `2f77903` — disarm a pin's edge interrupts while nobody is subscribed.
+  `gpio_subscribe` used to enable them on first use and never disable them.
+  Needed a `pin` field on `MonitoredGPIO` (it had no way to know its own GPIO
+  number) and a `dispatching` flag, because `do_work()` nulls `subscribers`
+  while iterating and a nested `gpio_unsubscribe` — which happens for real, via
+  `PinLow::await_ready()` on a resumed coroutine — would otherwise see an empty
+  list and disarm the pin mid-dispatch.
+- `38292df` — don't drop the wakeup when the event ring is full.
+  `handle_gpio_irq` returned early without `async_context_set_work_pending`, so
+  a full queue could end up with nothing scheduled to drain it.
+- `357e890` — call `irq_set_enabled(IO_IRQ_BANK0, true)` ourselves. Neither
+  `gpio_set_irq_callback` nor `gpio_set_irq_enabled` touches the NVIC; only
+  `gpio_set_irq_enabled_with_callback` does. This worked previously only as a
+  side effect of some other library (probably the cyw43 driver) enabling it.
+
+## Result
+
+These helped. With the interrupt-driven `busy_wait()` restored, the hang went
+from reliable to occasional. They did not eliminate it. Plausibly because the
+BUSY pin was only one source of spurious wakeups: `Button` subscribes at
+construction and returns `keep_me` forever, so contact bounce still fires GPIO
+interrupts, and it fires them precisely in the window after a press, which is
+when the hang happened.
+
+## What actually fixed it
+
+Reverting `eink/pico-sdk` from 2.3.0 to 2.2.0. So far no hangs at all, with the
+interrupt `busy_wait()` and the normal `async_context_wait_for_work_ms` event
+loop both in place.
+
+The suspect is `best_effort_wfe_or_timeout` in `src/common/pico_time/time.c`.
+2.3.0 added a static cache to its fast path; that line is the entire diff of the
+function between the two releases:
+
+```diff
+-        if (ta_wakes_up_on_or_before(alarm_pool_get_default()->timer, ...
++        static uint64_t last_added = INT64_MAX;
++        if (last_added == to_us_since_boot(timeout_timestamp) || ta_wakes_up_on_or_before(...
+@@
++                last_added = to_us_since_boot(timeout_timestamp);
+```
+
+Either branch of that `||` leads to a bare `__wfe()`, which has no timeout
+argument. It only wakes if something else arranged an interrupt. The deadline
+being known and correct everywhere in software is irrelevant; the only thing
+that turns it into a wakeup is a write to `timer_hw->alarm[n]`, and that write
+is skipped when the code concludes an alarm is already pending.
+
+`async_context_poll` is the only backend exposed to this. It owns no timer:
+`async_context_base_execute_once` computes `next_time`, `async_context_poll_poll`
+discards the return value, and `async_context_poll_wait_for_work_until` reads
+`next_time` back and hands it to `sem_acquire_block_until`, which hands it to
+`best_effort_wfe_or_timeout`. Compare `async_context_threadsafe_background.c:257`
+and `:283`, which take the same return value and arm a real alarm with it.
+
+Most poll-mode applications are poll-mode because they're running
+`cyw43_arch_poll` with lwIP, whose timers keep the SDK alarm pool populated. This
+app has no SDK alarm pool users at all — picoro's `Sleep` workers live in the
+async_context's own `at_time_list` — which is probably why it shows up here and
+not in the wild.
+
+Related upstream, neither of which covers this:
+
+- Issue #2469 (May 2025), "best_effort_wfe_or_timeout hangs indefinitely",
+  second call hangs when no alarms are active, works if an alarm is scheduled
+  beforehand. Closed as can't-reproduce.
+- PR #3057 (merged 2 July 2026, one line, hours before the 2.3.0 tag) fixes a
+  different bug in the same new code: uninitialised `last_added` hanging on a
+  first call with `until == 0`. It's already in 2.3.0.
+
+No commits to `time.c` since the 2.3.0 tag; `develop` still has the same code.
+
+## Caveat
+
+The 2.2.0 result is empirical. I argued at length that the downgrade *shouldn't*
+help — that with the register still holding the old deadline,
+`ta_wakes_up_on_or_before` would return true anyway and 2.2.0 would take the
+same bare `__wfe()`. That argument rested on an assumption about the state of
+`timer_hw->alarm[n]` and `timer_hw->armed` after `cancel_alarm`, which was never
+actually verified. The hardware disagreed. The honest reading is that `last_added`
+is a cache that outlives what it caches, and 2.3.0 is a regression.
+
+If this ever needs settling properly, read `timer_hw->armed` and
+`timer_hw->alarm[n]` at the top of the second call to `best_effort_wfe_or_timeout`.
+
+## If 2.3.0 becomes necessary
+
+Keep one permanent entry in the SDK alarm pool (a no-op
+`add_repeating_timer_ms`, a second or so). The alarm pool handler skips
+`ta_set_timeout` entirely when the pool empties (`time.c:274`), so a pool that is
+never empty keeps the hardware alarm armed and the fast path honest.
