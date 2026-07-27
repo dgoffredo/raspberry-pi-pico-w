@@ -105,9 +105,15 @@ EPD::EPD(int width, int height, async_context_t* ctx)
     gpio_put(pin_RST, 1);
     gpio_set_dir(pin_RST, GPIO_OUT);
 
-    // BUSY: input from the display (HIGH = busy), push-pull driven, no pull.
+    // BUSY: input from the display (HIGH = busy). The panel drives this
+    // push-pull, so no pull is needed *while it is powered* -- but powerDown()
+    // cuts the breakout's regulator via _enable_pin, and then nothing drives
+    // the pin at all. Edge IRQs armed on a floating input produce a wakeup
+    // storm, so pull it up: the panel's driver trivially overrides a ~50k pull
+    // when powered, and the pin reads a defined level when it isn't.
     gpio_init(pin_BUSY);
     gpio_set_dir(pin_BUSY, GPIO_IN);
+    gpio_pull_up(pin_BUSY);
 
     // ENABLE: the Adafruit breakout board has a power regular and SRAM.
     // Bringing the ENABLE pin low shuts off all power to the display and supporting circuitry.
