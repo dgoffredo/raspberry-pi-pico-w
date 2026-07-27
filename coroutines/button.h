@@ -7,7 +7,7 @@
 #include <functional>
 
 struct Button {
-  async_when_pending_worker worker;
+  async_when_pending_worker_t worker;
   async_context_t *ctx;
   std::uint8_t gpio;
   volatile int event_count;

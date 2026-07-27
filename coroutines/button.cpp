@@ -32,13 +32,14 @@ void Button::do_work(async_context_t*, async_when_pending_worker_t* worker) {
     auto mask = button.events[button.next_read].mask;
     if (is_nil_time(time) || millis > 50) {
       std::printf(" [%d %lu]", millis, mask);
+      // GPIO_IRQ_EDGE_FALL = 0x4u, GPIO_IRQ_EDGE_RISE = 0x8u
+      // Assuming button connects GPIO to ground.
       if (button.state == Button::up && (mask & 4)) {
         button.state = Button::down;
       } else if (button.state == Button::down && (mask & 8)) {
         button.state = Button::up;
         // Consider this a button press.
         std::printf("!");
-        // TODO: do thing
         if (button.on_press) {
           button.on_press();
         }

@@ -191,11 +191,22 @@ Sector& mostRecentSector(char* journalBegin, char* journalEnd) {
 int main() {
   stdio_init_all();
 
-  // Wait for the host to attach to the USB terminal (i.e. ttyACM0).
+  // Wait for the host to attach to the USB terminal (e.g. ttyACM0).
   // Give up after 10 seconds.
   for (int i = 0; i < 10 && !tud_cdc_connected(); ++i) {
     sleep_ms(1000);
   }
+
+  printf("flash size: %d (0x%X)\n"
+    "page size: %d (0x%X)\n"
+    "sector size: %d (0x%X)\n"
+    "\n",
+    int(flash.size), int(flash.size),
+    int(flash.pageSize), int(flash.pageSize),
+    int(flash.sectorSize), int(flash.sectorSize));
+  //size_t size = PICO_FLASH_SIZE_BYTES; // either 2 MB (pico 1) or 4 MB (pico 2)
+  //size_t pageSize = FLASH_PAGE_SIZE; // 256 bytes
+  //size_t sectorSize = FLASH_SECTOR_SIZE; // 4096 bytes
 
   const auto flash_begin = reinterpret_cast<const std::uint32_t*>(XIP_BASE);
   const auto one_meg_later = flash_begin + (1 << 17);

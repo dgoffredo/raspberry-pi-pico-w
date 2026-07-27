@@ -206,8 +206,8 @@ picoro::Coroutine<void> monitor_scd4x(
     const std::function<void(unsigned)>& show_number,
     const std::function<void(int hex)>& show_error) {
   // I²C GPIO pins
-  const uint sda_pin = 6;
-  const uint scl_pin = 7;
+  const uint sda_pin = 14;
+  const uint scl_pin = 15;
   // I²C clock rate
   const uint clock_hz = 400 * 1000;
 
