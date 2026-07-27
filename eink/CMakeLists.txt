@@ -20,7 +20,7 @@ add_compile_options(-Wall -Werror -Wno-psabi)
 
 include(cmake/AddFont.cmake)
 
-set(FONT_TEXT " 0123456789.%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+set(FONT_TEXT "| 0123456789.%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 add_font(font_comic_sans_bold
         OUTPUT fonts/comic-sans-bold.inc

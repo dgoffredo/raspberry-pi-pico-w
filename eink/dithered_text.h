@@ -60,6 +60,49 @@ struct TextLine {
     double size;      // em-square size, in pixels
 };
 
+// A private-use codepoint meaning "digit slot: advance like a digit, draw
+// nothing." render() gives every '0'-'9' and kBlankDigit in a line the same,
+// live-measured advance (see the digit-run handling in render()), so a
+// numeral field of fixed width never shifts the text after it, regardless of
+// which digits it holds or which font is loaded. Build such fields with
+// appendFixedWidthDigits() rather than embedding kBlankDigitUTF8 by hand.
+inline constexpr SFT_UChar kBlankDigit = 0xE000;
+inline constexpr char kBlankDigitUTF8[] = "\xEE\x80\x80"; // UTF-8 for kBlankDigit
+
+// Appends `value`, right-justified, into `width` decimal digit slots at
+// `out`, and returns the position just past what was written (not
+// NUL-terminated -- compose with more appends or snprintf, and
+// NUL-terminate once at the end). Slots unused by `value` are filled with
+// kBlankDigit (reserves a digit's width, draws nothing) unless `zeroFill` is
+// set, which fills them with a visible '0' instead. A `value` needing more
+// digits than `width` is written in full, uncapped, rather than truncated.
+// `end` bounds the write (pass e.g. `buf + sizeof buf`).
+inline char* appendFixedWidthDigits(char* out, const char* end, unsigned value,
+                                     int width, bool zeroFill = false)
+{
+    char digits[10]; // enough for any 32-bit value
+    int n = 0;
+    do {
+        digits[n++] = char('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+
+    char* p = out;
+    for (int i = n; i < width && (zeroFill ? p < end : p + 3 <= end); ++i) {
+        if (zeroFill) {
+            *p++ = '0';
+        } else {
+            *p++ = kBlankDigitUTF8[0];
+            *p++ = kBlankDigitUTF8[1];
+            *p++ = kBlankDigitUTF8[2];
+        }
+    }
+    while (n > 0 && p < end) {
+        *p++ = digits[--n];
+    }
+    return p;
+}
+
 // Placement of the text block on the canvas.
 struct Layout {
     int marginX = 0;             // left inset of every line, in pixels
@@ -241,10 +284,33 @@ auto render(SFT_Font* font,
         lineStats[i].baselineY = baseline;
         double penX = layout.marginX;
 
+        // Uniform digit width for this line's font+size, measured live (so
+        // this works for any font, not just ones with tabular figures) and
+        // used below for every '0'-'9' and kBlankDigit instead of the
+        // glyph's own advance -- see appendFixedWidthDigits().
+        double digitAdvance = 0.0;
+        for (SFT_UChar d = U'0'; d <= U'9'; ++d) {
+            SFT_Glyph dgid;
+            SFT_GMetrics dgm{};
+            if (sft_lookup(&sft, d, &dgid) >= 0 && dgid != 0 &&
+                sft_gmetrics(&sft, dgid, &dgm) >= 0 && dgm.advanceWidth > digitAdvance) {
+                digitAdvance = dgm.advanceWidth;
+            }
+        }
+
         std::optional<SFT_Glyph> prev; // for kerning
+        bool prevIsDigitSlot = false;
 
         for (const char* p = line.text; *p != '\0'; /* advanced by decoder */) {
             const SFT_UChar cp = detail::nextCodepoint(p);
+            const bool curIsDigitSlot = cp == kBlankDigit || (cp >= U'0' && cp <= U'9');
+
+            if (cp == kBlankDigit) {
+                // Draws nothing; just reserves a digit's width.
+                penX += digitAdvance;
+                prevIsDigitSlot = true;
+                continue;
+            }
 
             // sft_lookup returns .notdef (gid 0), not an error, for a missing
             // codepoint -- so gid == 0 means "no glyph" here.
@@ -264,7 +330,11 @@ auto render(SFT_Font* font,
             sft.xScale = glyphScale; // libschrift reads scale per call
             sft.yScale = glyphScale;
 
-            if (prev) {
+            // Never kern into or out of a digit slot: the font's kerning
+            // table can vary per specific digit pair, which would make a
+            // fixed-width numeral field's width -- or the position of the
+            // text after it -- depend on which digits happen to be in it.
+            if (prev && !prevIsDigitSlot && !curIsDigitSlot) {
                 SFT_Kerning k{};
                 if (sft_kerning(&sft, *prev, gid, &k) >= 0)
                     penX += k.xShift;
@@ -273,6 +343,7 @@ auto render(SFT_Font* font,
             SFT_GMetrics gm{};
             if (sft_gmetrics(&sft, gid, &gm) < 0) {
                 prev = gid;
+                prevIsDigitSlot = curIsDigitSlot;
                 continue;
             }
 
@@ -320,8 +391,9 @@ auto render(SFT_Font* font,
                 }
             }
 
-            penX += gm.advanceWidth;
+            penX += curIsDigitSlot ? digitAdvance : gm.advanceWidth;
             prev = gid;
+            prevIsDigitSlot = curIsDigitSlot;
         }
 
         // Advance below the baseline (descender is negative) plus the line gap

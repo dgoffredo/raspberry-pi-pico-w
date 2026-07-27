@@ -1,6 +1,7 @@
 #include <adafruit/drivers/SSD1680.h>
 #include <adafruit/HAL.h>
 
+#include <picoro/debug.h>
 #include <picoro/gpio.h>
 
 #include <algorithm>
@@ -14,6 +15,9 @@ namespace adafruit {
 #define EPD_RAM_RED 0x13
 
 #define BUSY_WAIT 500
+
+// TODO: yikes
+#define co_await picoro::debug("co_await in %s:%d\n", __FILE__, __LINE__), co_await
 
 // clang-format off
 
@@ -146,6 +150,10 @@ void SSD1680::_init() {
 */
 /**************************************************************************/
 picoro::Coroutine<void> SSD1680::busy_wait() {
+  // Temporarily bypassed to test whether the GPIOSubscriber-based wait below
+  // is implicated in the sleep_for hang -- see conversation with Claude,
+  // 2026-07-26. Restore this once that's settled.
+  /*
   struct PinLow : public picoro::GPIOSubscriber {
     async_context_t* const ctx;
     const unsigned pin;
@@ -178,7 +186,16 @@ picoro::Coroutine<void> SSD1680::busy_wait() {
   };
 
   // wait for busy pin to go low
+  picoro::debug("Waiting for busy pin to go low.\n");
   co_await PinLow(_ctx, _busy_pin);
+  picoro::debug("Busy pin went low.\n");
+  */
+
+  picoro::debug("Waiting for busy pin to go low.\n");
+  while (digitalRead(_busy_pin)) {
+    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
+  }
+  picoro::debug("Busy pin went low.\n");
 }
 
 /**************************************************************************/
@@ -346,12 +363,15 @@ void SSD1680::loadPartialWaveform() {
 picoro::Coroutine<void> SSD1680::displayPartial(bool sleep) {
   if (_prev_buffer == nullptr) {
     // No baseline to diff against — do a full refresh and record it.
+    picoro::debug("No previous buffer: doing a full refresh.\n");
     co_await display(sleep);
     snapshotDisplayed();
     co_return;
   }
 
+  picoro::debug("Waiting for power up.\n");
   co_await powerUp();
+  picoro::debug("Powered up.\n");
 
   uint8_t buf[4];
 
@@ -400,7 +420,9 @@ picoro::Coroutine<void> SSD1680::displayPartial(bool sleep) {
   snapshotDisplayed();
 
   if (sleep) {
+    picoro::debug("Waiting for power down.\n");
     co_await powerDown();
+    picoro::debug("Powered down.\n");
   }
 }
 
