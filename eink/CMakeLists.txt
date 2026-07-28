@@ -20,7 +20,7 @@ add_compile_options(-Wall -Werror -Wno-psabi)
 
 include(cmake/AddFont.cmake)
 
-set(FONT_TEXT "| 0123456789.%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+set(FONT_TEXT " 0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 add_font(font_comic_sans_bold
         OUTPUT fonts/comic-sans-bold.inc
@@ -33,10 +33,10 @@ add_font(font_ubuntu_bold
         GLYPHS "${FONT_TEXT}"
         WEIGHT 700)
 
-add_font(font_lato_regular
-        OUTPUT fonts/lato-regular.inc
-        SOURCE "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
-        GLYPHS "${FONT_TEXT}")
+# add_font(font_lato_regular
+#         OUTPUT fonts/lato-regular.inc
+#         SOURCE "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
+#        GLYPHS "${FONT_TEXT}")
 
 add_font(font_lato_light
         OUTPUT fonts/lato-light.inc
@@ -59,6 +59,11 @@ add_executable(eink eink.cpp libschrift/schrift.c)
 set_source_files_properties(eink.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
+# Make our lwipopts.h visible to lwIP, which includes it.
+target_include_directories(eink PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/lwipopts
+        )
+
 add_subdirectory(adafruit)
 add_subdirectory(picoro)
 
@@ -66,7 +71,7 @@ target_link_libraries(eink
         adafruit
         font_comic_sans_bold
         font_lato_light
-        font_lato_regular
+        # font_lato_regular
         font_noto_serif_regular
         font_purisa
         font_ubuntu_bold
@@ -77,6 +82,7 @@ target_link_libraries(eink
         picoro_sleep
 
         # pico_status_led
+        pico_cyw43_arch_lwip_poll
         pico_stdlib
         pico_time
 

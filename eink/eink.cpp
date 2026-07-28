@@ -9,6 +9,7 @@
 #include <picoro/sleep.h>
 
 #include <pico/async_context_poll.h>
+#include <pico/cyw43_arch.h>
 // #include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
@@ -22,12 +23,12 @@
 
 #include <fonts/comic-sans-bold.inc>
 #include <fonts/ubuntu-bold.inc>
-#include <fonts/lato-regular.inc>
+// #include <fonts/lato-regular.inc>
 #include <fonts/lato-light.inc>
 #include <fonts/purisa.inc>
 #include <fonts/noto-serif-regular.inc>
 
-constexpr unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
+// constexpr unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
 constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 struct FontInfo {
@@ -42,10 +43,10 @@ struct FontInfo {
 const FontInfo fonts[] = {
   {.ttf = font_comic_sans_bold, .size = 36, .marginX = 12, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.5},
   {.ttf = font_lato_light, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.45},
-  {.ttf = font_lato_regular, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.6},
+  // {.ttf = font_lato_regular, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.6},
   {.ttf = font_noto_serif_regular, .size = 36, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.4},
   {.ttf = font_purisa, .size = 32, .marginX = 14, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.45},
-  {.ttf = font_ubuntu_bold, .size = 36, .marginX = 12, .offsetY = 6, .extraLeading = 0.25, .roundUpThreshold = 0.6},
+  {.ttf = font_ubuntu_bold, .size = 36, .marginX = 22, .offsetY = 6, .extraLeading = 0.25, .roundUpThreshold = 0.6},
 };
 
 const FontInfo* font_info = nullptr;
@@ -113,13 +114,24 @@ auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, 
       [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, lay);
 }
 
+template <typename T>
+picoro::Coroutine<T> withLED(picoro::Coroutine<T> inner)
+{
+    struct Guard {
+        Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1); }
+        ~Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0); }
+    } guard;
+
+    co_return co_await inner;
+}
+
 picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, adafruit::ThinkInk_266_Grayscale4_MFGN& eink) {
   Button button({.ctx = ctx, .gpio_pin = 14});
   for (;;) {
     co_await button;
     std::cout << "You pressed the third button.\n";
     drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
-    co_await eink.display(true);
+    co_await withLED(eink.display(true));
     eink.snapshotDisplayed();
     std::cout << "Done refreshing display.\n";
   }
@@ -132,7 +144,7 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, adafruit::Thin
     std::cout << "You pressed the other button.\n";
     load_next_font();
     drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
-    co_await eink.display(true);
+    co_await withLED(eink.display(true));
     eink.snapshotDisplayed();
     std::cout << "Done refreshing font.\n";
   }
@@ -142,9 +154,9 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
   Button button({.ctx = ctx, .gpio_pin = 18});
 
   load_next_font();
-  co_await eink.begin(adafruit::THINKINK_MONO);
+  co_await withLED(eink.begin(adafruit::THINKINK_MONO));
   drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
-  co_await eink.display(true);
+  co_await withLED(eink.display(true));
   eink.snapshotDisplayed();
   for (;;) {
     co_await button;
@@ -160,7 +172,7 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
     humidity = std::rand() % 100;
     drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
     // co_await eink.display(true);
-    co_await eink.displayPartial(true);
+    co_await withLED(eink.displayPartial(true));
     std::cout << "Done refreshing data.\n";
     // eink.snapshotDisplayed();
 
@@ -191,6 +203,22 @@ int main() {
   }
   if (tud_cdc_connected()) {
     std::printf("Thanks for coming along.\n");
+  }
+
+  async_context_poll_t context = {};
+  if (!async_context_poll_init_with_defaults(&context)) {
+      std::printf("Failed to initialize async_context_poll_t\n");
+      return 1;
+  }
+  async_context_t *const ctx = &context.core;
+
+  // Do some WiFi chip setup here, just so that we can use the LED
+  // immediately. The rest of the setup happens in `coroutine_main`.
+  cyw43_arch_set_async_context(ctx);
+  // 🇺🇸 🦅
+  if (cyw43_arch_init_with_country(CYW43_COUNTRY_USA)) {
+      std::printf("failed to initialize WiFi\n");
+      return 2;
   }
 
   /*
@@ -244,13 +272,6 @@ int main() {
   }
   */
 
-  async_context_poll_t context = {};
-  if (!async_context_poll_init_with_defaults(&context)) {
-      std::printf("Failed to initialize async_context_poll_t\n");
-      return -2;
-  }
-
-  async_context_t *const ctx = &context.core;
   adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx};
   picoro::run_event_loop(ctx,
     monitor_data_button(ctx, eink),
