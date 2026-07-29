@@ -20,10 +20,10 @@ endif()
 add_compile_options(-Wall -Werror -Wno-psabi)
 
 # add_executable(rtc rtc.cpp ds3231_pico/ds3231/ds3231.cpp)
-add_executable(rtc timer.cpp)
+add_executable(rtc timer.cpp picoline.cpp)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(timer.cpp
+set_source_files_properties(timer.cpp picoline.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 

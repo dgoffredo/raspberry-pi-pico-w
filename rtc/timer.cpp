@@ -1,5 +1,6 @@
+#include "picoline.h"
+
 #include <pico/async_context_poll.h>
-#include <pico/critical_section.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
 
@@ -27,26 +28,20 @@ constexpr uint i2c_timeout_us = 10 * 1000;
 
 constexpr std::uint8_t seconds_register = 0x00;
 constexpr std::uint8_t alarm1_seconds_register = 0x07;
+constexpr std::uint8_t alarm2_minutes_register = 0x0b;
 constexpr std::uint8_t control_register = 0x0e;
 constexpr std::uint8_t status_register = 0x0f;
 
 constexpr std::uint8_t alarm_mask_bit = 0x80;
 constexpr std::uint8_t control_intcn = 0x04;
 constexpr std::uint8_t control_a1ie = 0x01;
+constexpr std::uint8_t control_a2ie = 0x02;
 constexpr std::uint8_t status_a1f = 0x01;
 constexpr std::uint8_t status_a2f = 0x02;
 constexpr std::uint8_t status_osf = 0x80;
 constexpr std::uint8_t month_century = 0x80;
 
-constexpr std::size_t input_capacity = 128;
-constexpr std::size_t line_capacity = 128;
-constexpr const char *prompt = "pico> ";
-
-constexpr char key_backspace = 0x08;
-constexpr char key_delete = 0x7f;
-constexpr char key_escape = 0x1b;
-constexpr char key_interrupt = 0x03;
-constexpr char key_kill = 0x15;
+enum class AlarmMode { off, every_second, every_minute };
 
 struct DateTime {
   int year;
@@ -96,19 +91,53 @@ bool update_register(std::uint8_t address, std::uint8_t clear,
   return write_registers(address, &value, 1);
 }
 
-bool configure_alarm() {
+bool configure_alarm(AlarmMode mode) {
   const std::uint8_t masks[4] = {alarm_mask_bit, alarm_mask_bit, alarm_mask_bit,
                                  alarm_mask_bit};
-  if (!write_registers(alarm1_seconds_register, masks, sizeof masks)) {
-    return false;
+  std::uint8_t control = control_intcn;
+
+  if (mode == AlarmMode::every_second) {
+    if (!write_registers(alarm1_seconds_register, masks, 4)) {
+      return false;
+    }
+    control |= control_a1ie;
+  } else if (mode == AlarmMode::every_minute) {
+    if (!write_registers(alarm2_minutes_register, masks, 3)) {
+      return false;
+    }
+    control |= control_a2ie;
   }
 
-  const std::uint8_t control = control_intcn | control_a1ie;
   if (!write_registers(control_register, &control, 1)) {
     return false;
   }
 
   return update_register(status_register, status_a1f | status_a2f, 0);
+}
+
+bool parse_alarm_mode(std::string_view setting, AlarmMode &mode) {
+  if (setting == "off" || setting == "disable" || setting == "none") {
+    mode = AlarmMode::off;
+  } else if (setting == "every second") {
+    mode = AlarmMode::every_second;
+  } else if (setting == "every minute") {
+    mode = AlarmMode::every_minute;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+const char *describe_alarm_mode(AlarmMode mode) {
+  switch (mode) {
+  case AlarmMode::every_second:
+    return "firing every second";
+  case AlarmMode::every_minute:
+    return "firing at the beginning of every minute";
+  case AlarmMode::off:
+    break;
+  }
+  return "disabled";
 }
 
 int from_bcd(std::uint8_t value) {
@@ -217,35 +246,34 @@ bool set_time(const DateTime &when) {
 
 async_context_t *main_context = nullptr;
 async_when_pending_worker_t alarm_worker = {};
-async_when_pending_worker_t editor_worker = {};
-async_when_pending_worker_t command_worker = {};
 
 bool count_seconds = false;
 
-critical_section_t input_lock;
-char input_buffer[input_capacity];
-std::size_t input_filled = 0;
-std::size_t input_read = 0;
-bool input_overflowed = false;
+void handle_command(std::string_view line);
 
-enum class EscapeState { none, escape, control_sequence };
+picoline::Console console{"pico> ", handle_command};
 
-char edit_buffer[line_capacity];
-std::size_t edit_length = 0;
-std::size_t edit_cursor = 0;
-EscapeState escape_state = EscapeState::none;
-bool skip_line_feed = false;
-
-char line_buffer[line_capacity];
-std::size_t line_length = 0;
-bool line_ready = false;
+void print_help() {
+  std::printf(
+      "help                          show this message\n"
+      "start count                   print the time whenever the alarm fires\n"
+      "stop count                    stop printing the time\n"
+      "set datetime <when>           set the clock, e.g. 2026-07-29T02:12:37\n"
+      "set alarm off|disable|none    disable the alarm\n"
+      "set alarm every second        fire the alarm once per second\n"
+      "set alarm every minute        fire the alarm at the start of every "
+      "minute\n");
+}
 
 void handle_command(std::string_view line) {
   std::printf("command: \"%.*s\"\n", static_cast<int>(line.size()),
               line.data());
   constexpr std::string_view set_datetime = "set datetime ";
+  constexpr std::string_view set_alarm = "set alarm ";
 
-  if (line == "start count") {
+  if (line == "help" || line == "?") {
+    print_help();
+  } else if (line == "start count") {
     count_seconds = true;
   } else if (line == "stop count") {
     count_seconds = false;
@@ -264,168 +292,40 @@ void handle_command(std::string_view line) {
     } else {
       std::printf("clock set\n");
     }
+  } else if (line.substr(0, set_alarm.size()) == set_alarm) {
+    AlarmMode mode;
+    if (!parse_alarm_mode(line.substr(set_alarm.size()), mode)) {
+      std::printf("expected \"off\", \"every second\" or \"every minute\"\n");
+    } else if (!configure_alarm(mode)) {
+      std::printf("unable to configure the alarm\n");
+    } else {
+      std::printf("alarm %s\n", describe_alarm_mode(mode));
+    }
   } else {
-    std::printf("unrecognized command\n");
+    std::printf("unrecognized command; try \"help\"\n");
   }
 }
 
-void erase_line() { std::printf("\r\x1b[K"); }
-
-void draw_line() {
-  std::printf("%s%.*s", prompt, static_cast<int>(edit_length), edit_buffer);
-  const std::size_t tail = edit_length - edit_cursor;
-  if (tail > 0) {
-    std::printf("\x1b[%uD", static_cast<unsigned>(tail));
-  }
-}
-
-void redraw_tail() {
-  const std::size_t tail = edit_length - edit_cursor;
-  std::printf("%.*s \x1b[%uD", static_cast<int>(tail), edit_buffer + edit_cursor,
-              static_cast<unsigned>(tail + 1));
-}
-
-void insert_character(char ch) {
-  if (edit_length + 1 >= line_capacity) {
-    return;
-  }
-  std::memmove(edit_buffer + edit_cursor + 1, edit_buffer + edit_cursor,
-               edit_length - edit_cursor);
-  edit_buffer[edit_cursor] = ch;
-  ++edit_length;
-  ++edit_cursor;
-
-  std::putchar(ch);
-  redraw_tail();
-}
-
-void delete_before_cursor() {
-  if (edit_cursor == 0) {
-    return;
-  }
-  std::memmove(edit_buffer + edit_cursor - 1, edit_buffer + edit_cursor,
-               edit_length - edit_cursor);
-  --edit_length;
-  --edit_cursor;
-
-  std::putchar('\b');
-  redraw_tail();
-}
-
-void reset_line() {
-  edit_length = 0;
-  edit_cursor = 0;
-}
-
-void finish_line() {
-  std::putchar('\n');
-  std::memcpy(line_buffer, edit_buffer, edit_length);
-  line_length = edit_length;
-  line_ready = true;
-  reset_line();
-}
-
-void handle_control_sequence(char final) {
-  switch (final) {
-  case 'D':
-    if (edit_cursor > 0) {
-      --edit_cursor;
-      std::printf("\x1b[D");
-    }
-    break;
-  case 'C':
-    if (edit_cursor < edit_length) {
-      ++edit_cursor;
-      std::printf("\x1b[C");
-    }
-    break;
-  case 'H':
-    edit_cursor = 0;
-    erase_line();
-    draw_line();
-    break;
-  case 'F':
-    edit_cursor = edit_length;
-    erase_line();
-    draw_line();
-    break;
-  default:
-    break;
-  }
-}
-
-void handle_byte(char ch) {
-  switch (escape_state) {
-  case EscapeState::escape:
-    escape_state = (ch == '[' || ch == 'O') ? EscapeState::control_sequence
-                                            : EscapeState::none;
-    return;
-  case EscapeState::control_sequence:
-    if (ch >= 0x40 && ch <= 0x7e) {
-      handle_control_sequence(ch);
-      escape_state = EscapeState::none;
-    }
-    return;
-  case EscapeState::none:
-    break;
-  }
-
-  const bool was_return = skip_line_feed;
-  skip_line_feed = false;
-
-  if (ch == '\n' && was_return) {
-    return;
-  }
-
-  if (ch == key_escape) {
-    escape_state = EscapeState::escape;
-  } else if (ch == '\r' || ch == '\n') {
-    skip_line_feed = ch == '\r';
-    finish_line();
-  } else if (ch == key_delete || ch == key_backspace) {
-    delete_before_cursor();
-  } else if (ch == key_kill) {
-    reset_line();
-    erase_line();
-    draw_line();
-  } else if (ch == key_interrupt) {
-    std::printf("^C\n");
-    reset_line();
-    draw_line();
-  } else if (ch >= 0x20 && ch <= 0x7e) {
-    insert_character(ch);
-  }
-}
 
 void handle_alarm(async_context_t *context,
                   async_when_pending_worker_t *worker) {
-  bool printed = false;
-
-  if (!update_register(status_register, status_a1f, 0)) {
-    erase_line();
+  if (!update_register(status_register, status_a1f | status_a2f, 0)) {
+    const auto guard = console.hide_prompt();
     std::printf("unable to acknowledge the alarm\n");
-    printed = true;
   }
 
   std::uint8_t raw[7];
   if (read_registers(seconds_register, raw, sizeof raw)) {
     if (count_seconds) {
       const DateTime now = decode_time(raw);
-      erase_line();
+      const auto guard = console.hide_prompt();
       std::printf("%04d-%02d-%02d %02d:%02d:%02d (weekday %d)\n", now.year,
                   now.month, now.day, now.hour, now.minute, now.second,
                   now.day_of_week);
-      printed = true;
     }
   } else {
-    erase_line();
+    const auto guard = console.hide_prompt();
     std::printf("unable to read the time\n");
-    printed = true;
-  }
-
-  if (printed) {
-    draw_line();
-    std::fflush(stdout);
   }
 
   if (!gpio_get(alarm_pin)) {
@@ -435,84 +335,6 @@ void handle_alarm(async_context_t *context,
 
 void handle_alarm_irq(uint, std::uint32_t) {
   async_context_set_work_pending(main_context, &alarm_worker);
-}
-
-void handle_stdin(void *) {
-  char chunk[32];
-  const int rc = stdio_get_until(chunk, sizeof chunk, get_absolute_time());
-  if (rc <= 0) {
-    return;
-  }
-
-  critical_section_enter_blocking(&input_lock);
-  for (int i = 0; i < rc; ++i) {
-    if (input_filled == input_capacity) {
-      input_overflowed = true;
-      break;
-    }
-    input_buffer[input_filled++] = chunk[i];
-  }
-  critical_section_exit(&input_lock);
-
-  async_context_set_work_pending(main_context, &editor_worker);
-}
-
-void handle_editor(async_context_t *context,
-                   async_when_pending_worker_t *worker) {
-  for (;;) {
-    if (line_ready) {
-      async_context_set_work_pending(context, &command_worker);
-      async_context_set_work_pending(context, worker);
-      break;
-    }
-
-    char ch = 0;
-    bool have = false;
-    bool overflowed = false;
-
-    critical_section_enter_blocking(&input_lock);
-    if (input_read < input_filled) {
-      ch = input_buffer[input_read++];
-      have = true;
-    } else {
-      input_read = 0;
-      input_filled = 0;
-      overflowed = input_overflowed;
-      input_overflowed = false;
-    }
-    critical_section_exit(&input_lock);
-
-    if (have) {
-      handle_byte(ch);
-      continue;
-    }
-
-    if (overflowed) {
-      erase_line();
-      std::printf("input too long; discarded\n");
-      reset_line();
-      escape_state = EscapeState::none;
-      draw_line();
-    }
-    break;
-  }
-
-  std::fflush(stdout);
-}
-
-void handle_line(async_context_t *, async_when_pending_worker_t *) {
-  if (!line_ready) {
-    return;
-  }
-
-  if (line_length > 0) {
-    handle_command(std::string_view(line_buffer, line_length));
-  }
-
-  line_length = 0;
-  line_ready = false;
-  draw_line();
-  std::fflush(stdout);
 }
 
 } // namespace
@@ -535,8 +357,6 @@ int main() {
   gpio_set_dir(alarm_pin, GPIO_IN);
   gpio_pull_up(alarm_pin);
 
-  critical_section_init(&input_lock);
-
   async_context_poll_t context = {};
   if (!async_context_poll_init_with_defaults(&context)) {
     std::printf("unable to initialize the async context\n");
@@ -545,17 +365,13 @@ int main() {
 
   main_context = &context.core;
   alarm_worker.do_work = handle_alarm;
-  editor_worker.do_work = handle_editor;
-  command_worker.do_work = handle_line;
 
-  if (!async_context_add_when_pending_worker(main_context, &alarm_worker) ||
-      !async_context_add_when_pending_worker(main_context, &editor_worker) ||
-      !async_context_add_when_pending_worker(main_context, &command_worker)) {
-    std::printf("unable to register the workers\n");
+  if (!async_context_add_when_pending_worker(main_context, &alarm_worker)) {
+    std::printf("unable to register the alarm worker\n");
     return 1;
   }
 
-  if (!configure_alarm()) {
+  if (!configure_alarm(AlarmMode::every_second)) {
     std::printf("unable to configure the alarm\n");
     return 1;
   }
@@ -563,14 +379,14 @@ int main() {
   gpio_set_irq_enabled_with_callback(alarm_pin, GPIO_IRQ_EDGE_FALL, true,
                                      handle_alarm_irq);
 
-  stdio_set_chars_available_callback(handle_stdin, nullptr);
+  if (!console.begin(main_context)) {
+    std::printf("unable to start the console\n");
+    return 1;
+  }
 
   if (!gpio_get(alarm_pin)) {
     async_context_set_work_pending(main_context, &alarm_worker);
   }
-
-  draw_line();
-  std::fflush(stdout);
 
   for (;;) {
     async_context_poll(main_context);
