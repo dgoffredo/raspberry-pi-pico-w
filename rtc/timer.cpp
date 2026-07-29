@@ -35,6 +35,8 @@ constexpr std::uint8_t control_intcn = 0x04;
 constexpr std::uint8_t control_a1ie = 0x01;
 constexpr std::uint8_t status_a1f = 0x01;
 constexpr std::uint8_t status_a2f = 0x02;
+constexpr std::uint8_t status_osf = 0x80;
+constexpr std::uint8_t month_century = 0x80;
 
 constexpr std::size_t input_capacity = 128;
 constexpr std::size_t line_capacity = 128;
@@ -121,8 +123,96 @@ DateTime decode_time(const std::uint8_t (&raw)[7]) {
   when.day_of_week = raw[3] & 0x07;
   when.day = from_bcd(raw[4] & 0x3f);
   when.month = from_bcd(raw[5] & 0x1f);
-  when.year = 2000 + from_bcd(raw[6]);
+  when.year = ((raw[5] & month_century) ? 1900 : 2000) + from_bcd(raw[6]);
   return when;
+}
+
+std::uint8_t to_bcd(int value) {
+  return static_cast<std::uint8_t>(((value / 10) << 4) | (value % 10));
+}
+
+bool is_leap_year(int year) {
+  return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+int days_in_month(int year, int month) {
+  static const int lengths[12] = {31, 28, 31, 30, 31, 30,
+                                  31, 31, 30, 31, 30, 31};
+  if (month == 2 && is_leap_year(year)) {
+    return 29;
+  }
+  return lengths[month - 1];
+}
+
+int compute_day_of_week(int year, int month, int day) {
+  static const int offsets[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  const int shifted = year - (month < 3 ? 1 : 0);
+  const int sunday_based = (shifted + shifted / 4 - shifted / 100 +
+                            shifted / 400 + offsets[month - 1] + day) %
+                           7;
+  return sunday_based + 1;
+}
+
+bool parse_number(std::string_view text, std::size_t offset, std::size_t width,
+                  int &result) {
+  int value = 0;
+  for (std::size_t i = 0; i < width; ++i) {
+    const char ch = text[offset + i];
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+    value = value * 10 + (ch - '0');
+  }
+  result = value;
+  return true;
+}
+
+bool parse_datetime(std::string_view text, DateTime &when) {
+  if (text.size() != 19 || text[4] != '-' || text[7] != '-' ||
+      (text[10] != 'T' && text[10] != ' ') || text[13] != ':' ||
+      text[16] != ':') {
+    return false;
+  }
+
+  if (!parse_number(text, 0, 4, when.year) ||
+      !parse_number(text, 5, 2, when.month) ||
+      !parse_number(text, 8, 2, when.day) ||
+      !parse_number(text, 11, 2, when.hour) ||
+      !parse_number(text, 14, 2, when.minute) ||
+      !parse_number(text, 17, 2, when.second)) {
+    return false;
+  }
+
+  if (when.year < 1900 || when.year > 2099 || when.month < 1 ||
+      when.month > 12 || when.day < 1 ||
+      when.day > days_in_month(when.year, when.month) || when.hour > 23 ||
+      when.minute > 59 || when.second > 59) {
+    return false;
+  }
+
+  when.day_of_week = compute_day_of_week(when.year, when.month, when.day);
+  return true;
+}
+
+bool set_time(const DateTime &when) {
+  const bool nineteen_hundreds = when.year < 2000;
+  const std::uint8_t month =
+      to_bcd(when.month) | (nineteen_hundreds ? month_century : 0);
+
+  const std::uint8_t values[7] = {
+      to_bcd(when.second),
+      to_bcd(when.minute),
+      to_bcd(when.hour),
+      static_cast<std::uint8_t>(when.day_of_week),
+      to_bcd(when.day),
+      month,
+      to_bcd(when.year - (nineteen_hundreds ? 1900 : 2000))};
+
+  if (!write_registers(seconds_register, values, sizeof values)) {
+    return false;
+  }
+
+  return update_register(status_register, status_osf, 0);
 }
 
 async_context_t *main_context = nullptr;
@@ -153,10 +243,29 @@ bool line_ready = false;
 void handle_command(std::string_view line) {
   std::printf("command: \"%.*s\"\n", static_cast<int>(line.size()),
               line.data());
+  constexpr std::string_view set_datetime = "set datetime ";
+
   if (line == "start count") {
     count_seconds = true;
   } else if (line == "stop count") {
     count_seconds = false;
+  } else if (line.substr(0, set_datetime.size()) == set_datetime) {
+    // note for future self:
+    //
+    //     $ setting() { date --iso=s | sed 's/[+-]..:..$//; s/^/set datetime /'; }
+    //     $ cmd=$(setting); while true; do newcmd=$(setting); if [ "$newcmd" != "$cmd" ]; then echo "$newcmd"; break; fi; done >/dev/ttyACM0
+    //
+    DateTime when;
+    if (!parse_datetime(line.substr(set_datetime.size()), when)) {
+      std::printf("expected a datetime like 2026-07-29T02:12:37, "
+                  "with a year from 1900 to 2099\n");
+    } else if (!set_time(when)) {
+      std::printf("unable to set the time\n");
+    } else {
+      std::printf("clock set\n");
+    }
+  } else {
+    std::printf("unrecognized command\n");
   }
 }
 
