@@ -37,3 +37,9 @@
 [submodule "eink/picoro"]
 	path = eink/picoro
 	url = git@github.com:dgoffredo/picoro
+[submodule "rtc/pico-sdk"]
+	path = rtc/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "rtc/ds3231_pico"]
+	path = rtc/ds3231_pico
+	url = git@github.com:ocraciun/ds3231_pico.git
