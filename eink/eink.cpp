@@ -1,8 +1,12 @@
-#include <dithered_text.h>
 #include <button.h>
+#include <display.h>
+#include <dithered_text.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
+#include <libschrift/schrift.h>
+
+#include <picoro/broadcaster.h>
 #include <picoro/coroutine.h>
 #include <picoro/event_loop.h>
 #include <picoro/gpio.h>
@@ -21,41 +25,18 @@
 #include <iostream>
 #include <span>
 
-#include <fonts/comic-sans-bold.inc>
-#include <fonts/ubuntu-bold.inc>
-// #include <fonts/lato-regular.inc>
-#include <fonts/lato-light.inc>
-#include <fonts/purisa.inc>
-#include <fonts/noto-serif-regular.inc>
 
 // constexpr unsigned grayscale[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK, adafruit::EPD_BLACK};
 constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
-struct FontInfo {
-  std::span<const unsigned char> ttf;
-  float size;
-  int marginX;
-  int offsetY;
-  float extraLeading;
-  float roundUpThreshold;
-};
-
-const FontInfo fonts[] = {
-  {.ttf = font_comic_sans_bold, .size = 36, .marginX = 12, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.5},
-  {.ttf = font_lato_light, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.45},
-  // {.ttf = font_lato_regular, .size = 38, .marginX = 14, .offsetY = 3, .extraLeading = 0, .roundUpThreshold = 0.6},
-  {.ttf = font_noto_serif_regular, .size = 36, .marginX = 18, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.4},
-  {.ttf = font_purisa, .size = 32, .marginX = 14, .offsetY = 0, .extraLeading = 0, .roundUpThreshold = 0.45},
-  {.ttf = font_ubuntu_bold, .size = 36, .marginX = 22, .offsetY = 6, .extraLeading = 0.25, .roundUpThreshold = 0.6},
-};
-
-const FontInfo* font_info = nullptr;
+Display display;
 SFT_Font* font = nullptr;
 
 void load_next_font() {
   if (font) {
     sft_freefont(font);
   }
+  const FontInfo*& font_info = display.font_info;
   font_info = font_info ? fonts + (std::distance(fonts, font_info) + 1) % std::size(fonts) : fonts;
   std::printf("The font takes up %d bytes.\n", int(font_info->ttf.size()));
   font = sft_loadmem(font_info->ttf.data(), font_info->ttf.size());
@@ -68,17 +49,10 @@ void load_next_font() {
   }
 }
 
-int co2 = 800;
-int temperature = 75;
-int hours = 12;
-int minutes = 33;
-enum Meridiem {AM, PM} meridiem = PM;
-int humidity = 56;
-
 // Render the whole readout with a given CO2 value. `lay` selects the tone
 // mapping (dither vs crisp rounding + threshold). Templated on the palette so
 // the level count is deduced from it.
-auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, int hours = 12, int minutes = 45, Meridiem meridiem = PM, int humidity = 58) {
+auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, SFT_Font* font, dithered_text::Layout lay, int co2ppm = 1200, int temperature = 75, Display::Temperature::Unit unit = Display::Temperature::Fahrenheit, int hours = 12, int minutes = 45, Display::Time::Meridiem meridiem = Display::Time::PM, int humidity = 58) {
   using dithered_text::appendFixedWidthDigits;
 
   // Fixed-width digit fields (see dithered_text.h) so a changing reading
@@ -89,16 +63,17 @@ auto drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, const auto& pal, 
 
   char temp_and_time[32];
   p = appendFixedWidthDigits(temp_and_time, temp_and_time + sizeof temp_and_time, unsigned(temperature), 2);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, "°F ");
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, "°%c ", unit == Display::Temperature::Celsius ? 'C' : 'F');
   p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, unsigned(hours), 2);
   p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, ":");
   p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, unsigned(minutes), 2, /*zeroFill=*/true);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " %s", meridiem == AM ? "AM" : "PM");
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " %s", meridiem == Display::Time::AM ? "AM" : "PM");
 
   char humid[32];
   p = appendFixedWidthDigits(humid, humid + sizeof humid, unsigned(humidity), 2);
   p += std::snprintf(p, humid + sizeof humid - p, "%% Humidity");
 
+  const FontInfo* const font_info = display.font_info;
   const dithered_text::TextLine lines[] = {
       {co2, font_info->size},
       {temp_and_time, font_info->size},
@@ -130,7 +105,7 @@ picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, adafruit::T
   for (;;) {
     co_await button;
     std::cout << "You pressed the third button.\n";
-    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, display.co2_ppm, display.temperature.value, display.temperature.unit, display.time.hour12, display.time.minute, display.time.meridiem, display.humidity_percent);
     co_await withLED(eink.display(true));
     eink.snapshotDisplayed();
     std::cout << "Done refreshing display.\n";
@@ -143,7 +118,7 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, adafruit::Thin
     co_await button;
     std::cout << "You pressed the other button.\n";
     load_next_font();
-    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, display.co2_ppm, display.temperature.value, display.temperature.unit, display.time.hour12, display.time.minute, display.time.meridiem, display.humidity_percent);
     co_await withLED(eink.display(true));
     eink.snapshotDisplayed();
     std::cout << "Done refreshing font.\n";
@@ -155,7 +130,7 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
 
   load_next_font();
   co_await withLED(eink.begin(adafruit::THINKINK_MONO));
-  drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
+  drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, display.co2_ppm, display.temperature.value, display.temperature.unit, display.time.hour12, display.time.minute, display.time.meridiem, display.humidity_percent);
   co_await withLED(eink.display(true));
   eink.snapshotDisplayed();
   for (;;) {
@@ -164,13 +139,13 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, adafruit::Thin
     // load_next_font();
     // co_await eink.begin(adafruit::THINKINK_GRAYSCALE4);
     // drawReadout(eink, grayscale, font, dithered_text::Layout{.dither = true}, 1200);
-    co2 = std::rand() % 10000;
-    temperature = std::rand() % 100;
-    hours = std::rand() % 12 + 1;
-    minutes = std::rand() % 60;
-    meridiem = std::rand() % 2 ? PM : AM;
-    humidity = std::rand() % 100;
-    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, co2, temperature, hours, minutes, meridiem, humidity);
+    display.co2_ppm = std::rand() % 10000;
+    display.temperature.value = std::rand() % 100;
+    display.time.hour12 = std::rand() % 12 + 1;
+    display.time.minute = std::rand() % 60;
+    display.time.meridiem = std::rand() % 2 ? Display::Time::PM : Display::Time::AM;
+    display.humidity_percent = std::rand() % 100;
+    drawReadout(eink, mono, font, dithered_text::Layout{.dither=false}, display.co2_ppm, display.temperature.value, display.temperature.unit, display.time.hour12, display.time.minute, display.time.meridiem, display.humidity_percent);
     // co_await eink.display(true);
     co_await withLED(eink.displayPartial(true));
     std::cout << "Done refreshing data.\n";
@@ -273,6 +248,7 @@ int main() {
   */
 
   adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx};
+
   picoro::run_event_loop(ctx,
     monitor_data_button(ctx, eink),
     monitor_font_button(ctx, eink),

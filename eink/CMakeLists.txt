@@ -76,6 +76,7 @@ target_link_libraries(eink
         font_purisa
         font_ubuntu_bold
 
+        picoro_broadcaster
         picoro_coroutine
         picoro_event_loop
         picoro_gpio
