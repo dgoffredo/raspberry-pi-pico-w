@@ -1,3 +1,37 @@
+# Thoughts on Persisting Settings to Pico On-Board Flash
+```c++
+struct ConfigRecord {
+  std::uint32_t magic;
+  std::uint16_t version;
+  char temperature_unit; // 'C' or 'F' (maybe 'K'?)
+  char padding[1];
+  char font[64]; // null-terminated
+  char time_zone[64]; // null-terminated
+  char wifi_ssid[32]; // null-terminated
+  char wifi_password[64]; // null-terminated
+  uint32_t crc32;
+  char zeroes[256 - 236];
+};
+```
+
+If we're going with the "just write the whole thing to a flash page" approach, then there's no need
+to be stodgy with the format. Use the string representation of almost everything, with plenty of
+room, and a CRC32 and explicit zeros at the end.
+
+I added a padding byte so that the string-valued fields and the CRC32 that follow them are all word
+aligned; not that it matters, but I thought it looked nice.
+
+We can fit 16 of these on a sector. Let the config sector be the last sector in flash. Erase it the
+first time (we'll have a serial command for this eventually) and subsequently find the last page
+whose first word is not all 1's. That's the most recent config. The next page after that is where
+the next config write will go. If that's outside of the sector, then wipe the sector and start at
+the beginning.
+
+The magic word can be... "box" including the null terminator, i.e. `{'b', 'o', 'x', '\0'}`.
+
+Don't worry about the interrupt cost of programming and erasing. The only potential concern is
+missing the edge trigger from the real-time clock. How can we avoid that?
+
 # The intermittent button hang (July 2026)
 
 ## Symptoms
