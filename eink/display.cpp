@@ -7,6 +7,8 @@
 
 #include <pico/cyw43_arch.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -83,7 +85,7 @@ float Display::Temperature::value() const {
 }
 
 std::uint8_t Display::Temperature::display() const {
-  return std::round(std::max(0.0f, value()));
+  return std::round(std::clamp(value(), 0.0f, 99.0f));
 }
 
 Display::Display() {
