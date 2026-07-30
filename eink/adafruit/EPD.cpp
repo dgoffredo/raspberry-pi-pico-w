@@ -45,8 +45,6 @@
 #include <cstring>
 #include <utility>
 
-#define co_await picoro::debug("co_await in %s:%d\n", __FILE__, __LINE__), co_await
-
 namespace adafruit {
 
 // constructor for hardware SPI - we indicate DataCommand, ChipSelect, Reset

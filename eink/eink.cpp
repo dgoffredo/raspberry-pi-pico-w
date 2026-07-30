@@ -4,8 +4,13 @@
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
 #include <picoro/coroutine.h>
+#include <picoro/drivers/sensirion/scd4x.h>
+#include <picoro/drivers/sensirion/sht3x.h>
 #include <picoro/event_loop.h>
 #include <picoro/gpio.h>
+#include <picoro/sleep.h>
+
+#include <hardware/i2c.h>
 
 #include <pico/async_context_poll.h>
 #include <pico/cyw43_arch.h>
@@ -15,7 +20,10 @@
 
 #include <tusb.h>
 
+#include <chrono>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -59,12 +67,94 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, Display& displ
   }
 }
 
+picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, Display& display) {
+  picoro::sensirion::SCD4x scd41{ctx};
+  scd41.device.instance = i2c0;
+
+  picoro::sensirion::SHT3x sht30{ctx};
+  sht30.device.instance = i2c0;
+
+  // The SCD4x datasheet asks for 1000 ms after power-up before any command.
+  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
+
+  // A reflash doesn't power-cycle the SCD41, so it may still be measuring from
+  // the previous run. While it is, it rejects everything but a handful of
+  // commands, so stop first. An error here just means it wasn't measuring.
+  co_await scd41.stop_periodic_measurement();
+
+  {
+    std::uint16_t serial0 = 0, serial1 = 0, serial2 = 0;
+    if (const int rc = co_await scd41.get_serial_number(&serial0, &serial1, &serial2)) {
+      std::printf("scd41: cannot read serial number: error %d\n", rc);
+    } else {
+      std::printf("scd41: serial number %04x%04x%04x\n", serial0, serial1, serial2);
+    }
+  }
+
+  if (const int rc = co_await scd41.start_periodic_measurement()) {
+    std::printf("scd41: cannot start periodic measurement: error %d\n", rc);
+    co_return;
+  }
+
+  for (;;) {
+    co_await picoro::sleep_for(ctx, std::chrono::seconds(5));
+
+    bool updated = false;
+
+    bool ready = false;
+    if (const int rc = co_await scd41.get_data_ready_flag(&ready)) {
+      std::printf("scd41: cannot query data-ready: error %d\n", rc);
+    } else if (ready) {
+      std::uint16_t co2_ppm = 0;
+      std::int32_t temperature_m_deg_c = 0;
+      std::int32_t humidity_m_percent = 0;
+      if (const int rc = co_await scd41.read_measurement(&co2_ppm, &temperature_m_deg_c,
+                                                          &humidity_m_percent)) {
+        std::printf("scd41: cannot read measurement: error %d\n", rc);
+      } else {
+        std::printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
+                    temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        display.co2_ppm = co2_ppm;
+        updated = true;
+      }
+    }
+
+    float celsius = 0;
+    float humidity_percent = 0;
+    if (const int rc = co_await sht30.measure_single_shot_high_repeatability(&celsius,
+                                                                             &humidity_percent)) {
+      std::printf("sht30: cannot read measurement: error %d\n", rc);
+    } else {
+      std::printf("sht30: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      const float degrees = display.temperature.unit == Display::Temperature::Unit::Fahrenheit
+                                ? celsius * 9 / 5 + 32
+                                : celsius;
+      display.temperature.value = std::uint8_t(std::lround(degrees));
+      display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
+      updated = true;
+    }
+
+    if (updated) {
+      display.notifyOfUpdate();
+    }
+  }
+}
+
 int main() {
   stdio_init_all();
 
+  // The SCD41 is the slowest device on this bus: its datasheet caps SCL at
+  // 100 kHz.
+  constexpr unsigned sda_pin = 12;
+  constexpr unsigned scl_pin = 13;
+  i2c_init(i2c0, 100 * 1000);
+  gpio_set_function(sda_pin, GPIO_FUNC_I2C);
+  gpio_set_function(scl_pin, GPIO_FUNC_I2C);
+  gpio_pull_up(sda_pin);
+  gpio_pull_up(scl_pin);
+
   // TODO:
-  // - i2c0 SDA GP12
-  // - i2c0 SCL GP13
+  // - DS3231 alarm pin on GP10
 
   // bool success = status_led_init();
   // std::printf("status_led_init result: %d\n", int(success));
@@ -102,6 +192,7 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(eink, display),
+    monitor_sensors(ctx, display),
     monitor_data_button(ctx, display),
     monitor_font_button(ctx, display),
     monitor_refresh_button(ctx, display));

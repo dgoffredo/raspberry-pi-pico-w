@@ -16,9 +16,6 @@ namespace adafruit {
 
 #define BUSY_WAIT 500
 
-// TODO: yikes
-#define co_await picoro::debug("co_await in %s:%d\n", __FILE__, __LINE__), co_await
-
 // clang-format off
 
 // Default init for FPC-A005 and unrecognized SSD1680 panels.
