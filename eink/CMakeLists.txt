@@ -53,10 +53,10 @@ add_font(font_noto_serif_regular
         SOURCE "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"
         GLYPHS "${FONT_TEXT}")
 
-add_executable(eink eink.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp display.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(eink.cpp
+set_source_files_properties(eink.cpp display.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # Make our lwipopts.h visible to lwIP, which includes it.

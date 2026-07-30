@@ -1,9 +1,11 @@
 #pragma once
 
 #include <adafruit/GFX.h>
+#include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 #include <fonts.h>
 
 #include <picoro/broadcaster.h>
+#include <picoro/coroutine.h>
 
 #include <libschrift/schrift.h>
 
@@ -47,6 +49,9 @@ display_server is an infinite loop. Each time around the loop, it does the follo
 */
 
 class Display {
+    struct Void {};
+    picoro::Broadcaster<Void> broadcaster;
+
 public:
     struct Time {
         std::uint8_t hour12;
@@ -64,32 +69,12 @@ public:
     std::function<Refresh(adafruit::GFX& eink, SFT_Font* font)> custom_message;
 
     void notifyOfUpdate();
-    auto waitForUpdateNotification();
+    picoro::NextAwaitable<Void> waitForUpdateNotification();
 
     Display();
-private:
-    struct Void {};
-    picoro::Broadcaster<Void> broadcaster;
 };
 
-inline
-Display::Display() {
-    time.hour12 = 12;
-    time.minute = 45;
-    time.meridiem = Time::Meridiem::PM;
-    co2_ppm = 1200;
-    temperature.value = 76;
-    temperature.unit = Temperature::Unit::Fahrenheit;
-    humidity_percent = 48;
-    font = nullptr;
-}
+picoro::Coroutine<void> display_server(
+    adafruit::ThinkInk_266_Grayscale4_MFGN& eink,
+    Display& display);
 
-inline
-void Display::notifyOfUpdate() {
-    broadcaster.publish(Void{});
-}
-
-inline
-auto Display::waitForUpdateNotification() {
-    return broadcaster.next();
-}

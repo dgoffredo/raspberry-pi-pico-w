@@ -1,0 +1,155 @@
+#include <display.h>
+#include <dithered_text.h>
+
+#include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
+
+#include <libschrift/schrift.h>
+
+#include <cstdio>
+
+namespace {
+
+constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
+
+constexpr int kPartialsPerFull = 20;
+
+void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
+                 const FontInfo& font_info, const Display::Time& time, short co2_ppm,
+                 const Display::Temperature& temperature,
+                 std::uint8_t humidity_percent) {
+  using dithered_text::appendFixedWidthDigits;
+
+  char co2[32];
+  char* p = appendFixedWidthDigits(co2, co2 + sizeof co2, unsigned(co2_ppm), 4);
+  p += std::snprintf(p, co2 + sizeof co2 - p, " ppm CO₂");
+
+  char temp_and_time[32];
+  p = appendFixedWidthDigits(temp_and_time, temp_and_time + sizeof temp_and_time,
+                             temperature.value, 2);
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, "°%c ",
+                     temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
+  p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, time.hour12, 2);
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, ":");
+  p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, time.minute, 2,
+                             /*zeroFill=*/true);
+  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " %s",
+                     time.meridiem == Display::Time::Meridiem::AM ? "AM" : "PM");
+
+  char humid[32];
+  p = appendFixedWidthDigits(humid, humid + sizeof humid, humidity_percent, 2);
+  p += std::snprintf(p, humid + sizeof humid - p, "%% Humidity");
+
+  const dithered_text::TextLine lines[] = {
+      {co2, font_info.size},
+      {temp_and_time, font_info.size},
+      {humid, font_info.size},
+  };
+  const dithered_text::Layout layout{
+      .marginX = font_info.marginX,
+      .offsetY = font_info.offsetY,
+      .extraLeading = font_info.extraLeading,
+      .dither = false,
+      .roundUpThreshold = font_info.roundUpThreshold,
+  };
+
+  eink.clearBuffer();
+  dithered_text::render(
+      font, eink.width(), eink.height(), lines, mono,
+      [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, layout);
+}
+
+}  // namespace
+
+Display::Display() {
+    time.hour12 = 12;
+    time.minute = 45;
+    time.meridiem = Time::Meridiem::PM;
+    co2_ppm = 1200;
+    temperature.value = 76;
+    temperature.unit = Temperature::Unit::Fahrenheit;
+    humidity_percent = 48;
+    font = nullptr;
+}
+
+void Display::notifyOfUpdate() {
+    broadcaster.publish(Void{});
+}
+
+picoro::NextAwaitable<Display::Void> Display::waitForUpdateNotification() {
+    return broadcaster.next();
+}
+
+picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
+  const FontInfo* font_info = nullptr;
+  SFT_Font* font = nullptr;
+  Display::Time time = {};
+  short co2_ppm = 0;
+  Display::Temperature temperature = {};
+  std::uint8_t humidity_percent = 0;
+
+  bool full_redraw_pending = true;
+  int partials_since_full = 0;
+
+  co_await eink.begin(adafruit::THINKINK_MONO);
+
+  for (;; co_await display.waitForUpdateNotification()) {
+    const FontInfo* const wanted = display.font ? display.font : fonts;
+    bool font_changed = false;
+    if (wanted != font_info) {
+      if (font) {
+        sft_freefont(font);
+        font = nullptr;
+      }
+      font = sft_loadmem(wanted->ttf.data(), wanted->ttf.size());
+      if (font == nullptr) {
+        std::printf("truetype: failed to load embedded font\n");
+        co_return;
+      }
+      font_info = wanted;
+      font_changed = true;
+    }
+
+    if (display.custom_message) {
+      const Display::Refresh refresh = display.custom_message(eink, font);
+      if (refresh == Display::Refresh::full) {
+        co_await eink.display(true);
+        eink.snapshotDisplayed();
+        partials_since_full = 0;
+      } else {
+        co_await eink.displayPartial(true);
+        ++partials_since_full;
+      }
+      full_redraw_pending = true;
+      continue;
+    }
+
+    const bool data_changed =
+        time.hour12 != display.time.hour12 ||
+        time.minute != display.time.minute ||
+        time.meridiem != display.time.meridiem ||
+        co2_ppm != display.co2_ppm ||
+        temperature.value != display.temperature.value ||
+        temperature.unit != display.temperature.unit ||
+        humidity_percent != display.humidity_percent;
+
+    if (data_changed || font_changed || full_redraw_pending) {
+      time = display.time;
+      co2_ppm = display.co2_ppm;
+      temperature = display.temperature;
+      humidity_percent = display.humidity_percent;
+
+      drawReadout(eink, font, *font_info, time, co2_ppm, temperature, humidity_percent);
+
+      if (font_changed || full_redraw_pending ||
+          partials_since_full >= kPartialsPerFull) {
+        co_await eink.display(true);
+        eink.snapshotDisplayed();
+        partials_since_full = 0;
+        full_redraw_pending = false;
+      } else {
+        co_await eink.displayPartial(true);
+        ++partials_since_full;
+      }
+    }
+  }
+}
