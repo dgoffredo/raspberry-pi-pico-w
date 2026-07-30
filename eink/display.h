@@ -66,12 +66,21 @@ public:
     std::uint8_t humidity_percent;
     const FontInfo* font;
     enum class Refresh { partial, full };
-    std::function<Refresh(adafruit::GFX& eink, SFT_Font* font)> custom_message;
+    using CustomMessage = std::function<Refresh(adafruit::GFX& eink, SFT_Font* font)>;
+
+    void setCustomMessage(CustomMessage message);
+    void clearCustomMessage();
+    const CustomMessage& customMessage() const;
+    unsigned customMessageID() const;
 
     void notifyOfUpdate();
     picoro::NextAwaitable<Void> waitForUpdateNotification();
 
     Display();
+
+private:
+    CustomMessage custom_message;
+    unsigned custom_message_id;
 };
 
 picoro::Coroutine<void> display_server(

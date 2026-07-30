@@ -6,6 +6,7 @@
 #include <libschrift/schrift.h>
 
 #include <cstdio>
+#include <utility>
 
 namespace {
 
@@ -69,6 +70,25 @@ Display::Display() {
     temperature.unit = Temperature::Unit::Fahrenheit;
     humidity_percent = 48;
     font = nullptr;
+    custom_message_id = 0;
+}
+
+void Display::setCustomMessage(CustomMessage message) {
+    custom_message = std::move(message);
+    ++custom_message_id;
+}
+
+void Display::clearCustomMessage() {
+    custom_message = nullptr;
+    ++custom_message_id;
+}
+
+const Display::CustomMessage& Display::customMessage() const {
+    return custom_message;
+}
+
+unsigned Display::customMessageID() const {
+    return custom_message_id;
 }
 
 void Display::notifyOfUpdate() {
@@ -89,6 +109,7 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
 
   bool full_redraw_pending = true;
   int partials_since_full = 0;
+  unsigned custom_message_id = 0;
 
   co_await eink.begin(adafruit::THINKINK_MONO);
 
@@ -109,17 +130,22 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
       font_changed = true;
     }
 
-    if (display.custom_message) {
-      const Display::Refresh refresh = display.custom_message(eink, font);
-      if (refresh == Display::Refresh::full) {
-        co_await eink.display(true);
-        eink.snapshotDisplayed();
-        partials_since_full = 0;
-      } else {
-        co_await eink.displayPartial(true);
-        ++partials_since_full;
+    const bool custom_changed = custom_message_id != display.customMessageID();
+    custom_message_id = display.customMessageID();
+
+    if (display.customMessage()) {
+      if (custom_changed || font_changed) {
+        const Display::Refresh refresh = display.customMessage()(eink, font);
+        if (refresh == Display::Refresh::full) {
+          co_await eink.display(true);
+          eink.snapshotDisplayed();
+          partials_since_full = 0;
+        } else {
+          co_await eink.displayPartial(true);
+          ++partials_since_full;
+        }
+        full_redraw_pending = true;
       }
-      full_redraw_pending = true;
       continue;
     }
 
