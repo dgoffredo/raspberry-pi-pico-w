@@ -55,18 +55,16 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, Display& displ
   }
 }
 
-picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, Display& display) {
+picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx, Display& display) {
   Button button({.ctx = ctx, .gpio_pin = 18});
   for (;;) {
     co_await button;
     std::cout << "You pressed the button.\n";
-    display.co2_ppm = std::rand() % 10000;
-    display.temperature.value = std::rand() % 100;
-    display.time.hour12 = std::rand() % 12 + 1;
-    display.time.minute = std::rand() % 60;
-    display.time.meridiem =
-        std::rand() % 2 ? Display::Time::Meridiem::PM : Display::Time::Meridiem::AM;
-    display.humidity_percent = std::rand() % 100;
+    if (display.temperature.unit == Display::Temperature::Unit::Celsius) {
+      display.temperature.unit = Display::Temperature::Unit::Fahrenheit;
+    } else {
+      display.temperature.unit = Display::Temperature::Unit::Celsius;
+    }
     display.notifyOfUpdate();
   }
 }
@@ -173,10 +171,7 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, Display& display) 
       std::printf("sht30: cannot read measurement: error %d\n", rc);
     } else {
       std::printf("sht30: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
-      const float degrees = display.temperature.unit == Display::Temperature::Unit::Fahrenheit
-                                ? celsius * 9 / 5 + 32
-                                : celsius;
-      display.temperature.value = std::uint8_t(std::lround(degrees));
+      display.temperature.celsius = celsius;
       display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
       updated = true;
     }
@@ -238,7 +233,7 @@ int main() {
     display_server(eink, display),
     monitor_clock(ctx, display),
     monitor_sensors(ctx, display),
-    monitor_data_button(ctx, display),
+    monitor_temperature_unit_button(ctx, display),
     monitor_font_button(ctx, display),
     monitor_refresh_button(ctx, display));
 }

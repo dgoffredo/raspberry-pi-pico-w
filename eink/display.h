@@ -35,8 +35,10 @@ public:
     } time;
     short co2_ppm;
     struct Temperature {
-        std::uint8_t value;
+        float celsius;
         enum class Unit : std::uint8_t { Celsius, Fahrenheit } unit;
+        float value() const;
+        std::uint8_t display() const;
     } temperature;
     std::uint8_t humidity_percent;
     const FontInfo* font;

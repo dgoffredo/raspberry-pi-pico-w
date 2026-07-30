@@ -39,7 +39,7 @@ void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
 
   char temp_and_time[32];
   p = appendFixedWidthDigits(temp_and_time, temp_and_time + sizeof temp_and_time,
-                             temperature.value, 2);
+                             temperature.display(), 2);
   p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, "°%c ",
                      temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
   p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, time.hour12, 2);
@@ -74,12 +74,24 @@ void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
 
 }  // namespace
 
+float Display::Temperature::value() const {
+  if (unit == Unit::Celsius) {
+    return celsius;
+  } else {
+    return celsius * 9 / 5 + 32;
+  }
+}
+
+std::uint8_t Display::Temperature::display() const {
+  return std::round(std::max(0.0f, value()));
+}
+
 Display::Display() {
     time.hour12 = 12;
     time.minute = 45;
     time.meridiem = Time::Meridiem::PM;
     co2_ppm = 1200;
-    temperature.value = 76;
+    temperature.celsius = 24.44;
     temperature.unit = Temperature::Unit::Fahrenheit;
     humidity_percent = 48;
     font = nullptr;
@@ -200,7 +212,7 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
         time.minute != display.time.minute ||
         time.meridiem != display.time.meridiem ||
         co2_ppm != display.co2_ppm ||
-        temperature.value != display.temperature.value ||
+        temperature.display() != display.temperature.display() ||
         temperature.unit != display.temperature.unit ||
         humidity_percent != display.humidity_percent;
 
