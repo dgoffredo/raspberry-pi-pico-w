@@ -52,6 +52,17 @@ class Display {
     struct Void {};
     picoro::Broadcaster<Void> broadcaster;
 
+    class UpdateAwaitable {
+        Display& display;
+        picoro::NextAwaitable<Void> inner;
+
+    public:
+        explicit UpdateAwaitable(Display& display);
+        bool await_ready();
+        void await_suspend(std::coroutine_handle<> continuation);
+        void await_resume();
+    };
+
 public:
     struct Time {
         std::uint8_t hour12;
@@ -73,14 +84,19 @@ public:
     const CustomMessage& customMessage() const;
     unsigned customMessageID() const;
 
+    void requestFullRefresh();
+    unsigned fullRefreshID() const;
+
     void notifyOfUpdate();
-    picoro::NextAwaitable<Void> waitForUpdateNotification();
+    UpdateAwaitable waitForUpdate();
 
     Display();
 
 private:
     CustomMessage custom_message;
     unsigned custom_message_id;
+    unsigned full_refresh_id;
+    bool dirty;
 };
 
 picoro::Coroutine<void> display_server(

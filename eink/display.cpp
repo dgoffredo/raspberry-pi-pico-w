@@ -5,6 +5,8 @@
 
 #include <libschrift/schrift.h>
 
+#include <pico/cyw43_arch.h>
+
 #include <cstdio>
 #include <utility>
 
@@ -13,6 +15,17 @@ namespace {
 constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 constexpr int kPartialsPerFull = 20;
+
+template <typename T>
+picoro::Coroutine<T> withLED(picoro::Coroutine<T> inner)
+{
+    struct Guard {
+        Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1); }
+        ~Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0); }
+    } guard;
+
+    co_return co_await inner;
+}
 
 void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
                  const FontInfo& font_info, const Display::Time& time, short co2_ppm,
@@ -71,6 +84,8 @@ Display::Display() {
     humidity_percent = 48;
     font = nullptr;
     custom_message_id = 0;
+    full_refresh_id = 0;
+    dirty = false;
 }
 
 void Display::setCustomMessage(CustomMessage message) {
@@ -91,12 +106,36 @@ unsigned Display::customMessageID() const {
     return custom_message_id;
 }
 
+void Display::requestFullRefresh() {
+    ++full_refresh_id;
+}
+
+unsigned Display::fullRefreshID() const {
+    return full_refresh_id;
+}
+
+Display::UpdateAwaitable::UpdateAwaitable(Display& display)
+: display(display), inner(display.broadcaster.next()) {}
+
+bool Display::UpdateAwaitable::await_ready() {
+    return display.dirty;
+}
+
+void Display::UpdateAwaitable::await_suspend(std::coroutine_handle<> continuation) {
+    inner.await_suspend(continuation);
+}
+
+void Display::UpdateAwaitable::await_resume() {
+    display.dirty = false;
+}
+
 void Display::notifyOfUpdate() {
+    dirty = true;
     broadcaster.publish(Void{});
 }
 
-picoro::NextAwaitable<Display::Void> Display::waitForUpdateNotification() {
-    return broadcaster.next();
+Display::UpdateAwaitable Display::waitForUpdate() {
+    return UpdateAwaitable(*this);
 }
 
 picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
@@ -110,10 +149,11 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
   bool full_redraw_pending = true;
   int partials_since_full = 0;
   unsigned custom_message_id = 0;
+  unsigned full_refresh_id = 0;
 
-  co_await eink.begin(adafruit::THINKINK_MONO);
+  co_await withLED(eink.begin(adafruit::THINKINK_MONO));
 
-  for (;; co_await display.waitForUpdateNotification()) {
+  for (;; co_await display.waitForUpdate()) {
     const FontInfo* const wanted = display.font ? display.font : fonts;
     bool font_changed = false;
     if (wanted != font_info) {
@@ -133,15 +173,21 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
     const bool custom_changed = custom_message_id != display.customMessageID();
     custom_message_id = display.customMessageID();
 
+    const bool refresh_requested = full_refresh_id != display.fullRefreshID();
+    full_refresh_id = display.fullRefreshID();
+    if (refresh_requested) {
+      full_redraw_pending = true;
+    }
+
     if (display.customMessage()) {
-      if (custom_changed || font_changed) {
+      if (custom_changed || font_changed || refresh_requested) {
         const Display::Refresh refresh = display.customMessage()(eink, font);
         if (refresh == Display::Refresh::full) {
-          co_await eink.display(true);
+          co_await withLED(eink.display(true));
           eink.snapshotDisplayed();
           partials_since_full = 0;
         } else {
-          co_await eink.displayPartial(true);
+          co_await withLED(eink.displayPartial(true));
           ++partials_since_full;
         }
         full_redraw_pending = true;
@@ -168,12 +214,12 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
 
       if (font_changed || full_redraw_pending ||
           partials_since_full >= kPartialsPerFull) {
-        co_await eink.display(true);
+        co_await withLED(eink.display(true));
         eink.snapshotDisplayed();
         partials_since_full = 0;
         full_redraw_pending = false;
       } else {
-        co_await eink.displayPartial(true);
+        co_await withLED(eink.displayPartial(true));
         ++partials_since_full;
       }
     }
