@@ -1,6 +1,7 @@
 #include <button.h>
 #include <display.h>
 #include <ds3231.h>
+#include <font_select.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
@@ -44,11 +45,13 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, Display& displ
   Button button({.ctx = ctx, .gpio_pin = 15});
   for (;;) {
     co_await button;
-    std::cout << "You pressed the other button.\n";
     const std::size_t current = display.font ? std::size_t(display.font - fonts) : 0;
     display.font = fonts + (current + 1) % std::size(fonts);
-    std::printf("The font takes up %d bytes.\n", int(display.font->ttf.size()));
+    std::printf("font: %s (%d bytes)\n", display.font->name, int(display.font->ttf.size()));
+
+    display.setCustomMessage(font_name_message);
     display.notifyOfUpdate();
+    commit_font(ctx, display, display.customMessageID()).detach();
   }
 }
 

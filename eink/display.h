@@ -41,7 +41,8 @@ public:
     std::uint8_t humidity_percent;
     const FontInfo* font;
     enum class Refresh { partial, full };
-    using CustomMessage = std::function<Refresh(adafruit::GFX& eink, SFT_Font* font)>;
+    using CustomMessage =
+        std::function<Refresh(adafruit::GFX& eink, const FontInfo& font_info, SFT_Font* font)>;
 
     void setCustomMessage(CustomMessage message);
     void clearCustomMessage();

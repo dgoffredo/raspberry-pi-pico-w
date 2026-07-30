@@ -181,7 +181,7 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
 
     if (display.customMessage()) {
       if (custom_changed || font_changed || refresh_requested) {
-        const Display::Refresh refresh = display.customMessage()(eink, font);
+        const Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
         if (refresh == Display::Refresh::full) {
           co_await withLED(eink.display(true));
           eink.snapshotDisplayed();
