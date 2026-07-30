@@ -12,42 +12,6 @@
 #include <cstdint>
 #include <functional>
 
-/* Notes:
-
-The display coroutine is responsible for updating the eink display. Its signature is
-
-    picoro::Coroutine<void> display_server(
-        async_context_t* ctx,
-        adafruit::ThinkInk_266_Grayscale4_MFGN& eink,
-        Display& display);
-
-display_server keeps its own versions of the following state:
-
-- Time
-- co2_ppm
-- Temperature
-- humidity_percent
-- FontInfo
-- SFT_Font
-
-display_server is an infinite loop. Each time around the loop, it does the following:
-
-- Is display.font different from my version? If so, free my SFT_Font (if necessary) and load the
-  SFT_Font corresponding to display.font, and update my FontInfo. If display.font is null, pick a
-  default. The idea is that there is at most one SFT_Font loaded into memory at a time, and there is
-  exactly one when it comes time to update the eink.
-- Is display.custom_message not null? If so, then call the function with eink and the loaded font,
-  and perform the resulting refresh operation. Skip the rest of the loop and wait for an update
-  notification.
-- If any of display's time, co2_ppm, temperature, humidity_percent, or font changed, then we're
-  going to update the display. The question is whether to do a partial update or a full update.
-    - If the font changed, or if we have performed N partial refreshes since the last full refresh,
-      redraw the most recent data in display and do a full refresh.
-    - Otherwise, redraw the most recent data in display and do a partial refresh.
-- wait for an update notification
-
-*/
-
 class Display {
     struct Void {};
     picoro::Broadcaster<Void> broadcaster;

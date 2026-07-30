@@ -1,5 +1,6 @@
 #include <button.h>
 #include <display.h>
+#include <ds3231.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
@@ -64,6 +65,49 @@ picoro::Coroutine<void> monitor_data_button(async_context_t* ctx, Display& displ
         std::rand() % 2 ? Display::Time::Meridiem::PM : Display::Time::Meridiem::AM;
     display.humidity_percent = std::rand() % 100;
     display.notifyOfUpdate();
+  }
+}
+
+namespace {
+
+Display::Time to_12_hour(const DS3231::Datetime& when) {
+  Display::Time result;
+  result.minute = std::uint8_t(when.minute);
+  result.meridiem = when.hour < 12 ? Display::Time::Meridiem::AM : Display::Time::Meridiem::PM;
+  const int hour12 = when.hour % 12;
+  result.hour12 = std::uint8_t(hour12 == 0 ? 12 : hour12);
+  return result;
+}
+
+}  // namespace
+
+picoro::Coroutine<void> monitor_clock(async_context_t* ctx, Display& display) {
+  DS3231 rtc({.instance = i2c0});
+
+  // Do this before subscribing to the pin, so that a stale alarm flag isn't
+  // holding INT/SQW low when the edge interrupt is armed.
+  if (!rtc.configurePerMinuteAlarm()) {
+    std::printf("ds3231: cannot configure the per-minute alarm\n");
+  }
+
+  Alarm alarm({.ctx = ctx, .gpio_pin = 10});
+
+  for (;;) {
+    DS3231::Datetime now;
+    if (!rtc.readTime(&now)) {
+      std::printf("ds3231: cannot read the time\n");
+    } else {
+      std::printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d\n", now.year, now.month, now.day,
+                  now.hour, now.minute, now.second);
+      display.time = to_12_hour(now);
+      display.notifyOfUpdate();
+    }
+
+    co_await alarm;
+
+    if (!rtc.clearAlarmFlags()) {
+      std::printf("ds3231: cannot acknowledge the alarm\n");
+    }
   }
 }
 
@@ -153,9 +197,6 @@ int main() {
   gpio_pull_up(sda_pin);
   gpio_pull_up(scl_pin);
 
-  // TODO:
-  // - DS3231 alarm pin on GP10
-
   // bool success = status_led_init();
   // std::printf("status_led_init result: %d\n", int(success));
 
@@ -192,6 +233,7 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(eink, display),
+    monitor_clock(ctx, display),
     monitor_sensors(ctx, display),
     monitor_data_button(ctx, display),
     monitor_font_button(ctx, display),
