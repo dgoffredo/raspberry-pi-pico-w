@@ -43,6 +43,6 @@
 [submodule "rtc/ds3231_pico"]
 	path = rtc/ds3231_pico
 	url = git@github.com:ocraciun/ds3231_pico.git
-[submodule "eink/AceTime"]
-	path = eink/AceTime
-	url = git@github.com:bxparks/AceTime.git
+[submodule "eink/acetimec"]
+	path = eink/acetimec
+	url = git@github.com:bxparks/acetimec.git
