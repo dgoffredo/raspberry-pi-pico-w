@@ -94,7 +94,7 @@ picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, picoline::C
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
                                             SettingsStore& store, Timezone& timezone,
                                             Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = 15});
+  Button button({.ctx = ctx, .gpio_pin = 22});
   for (;;) {
     co_await button;
     const std::size_t current = display.font ? std::size_t(display.font - fonts) : 0;
@@ -111,7 +111,7 @@ picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx,
                                                         picoline::Console& console,
                                                         SettingsStore& store, Timezone& timezone,
                                                         Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = 18});
+  Button button({.ctx = ctx, .gpio_pin = 15});
   for (;;) {
     co_await button;
     console.printf("You pressed the button.\n");
@@ -295,7 +295,7 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
 
 picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
   picoro::sensirion::SCD4x scd41{ctx};
-  scd41.device.instance = i2c0;
+  scd41.device.instance = i2c1;
 
   picoro::sensirion::SHT3x sht30{ctx};
   sht30.device.instance = i2c0;
@@ -368,13 +368,26 @@ int main() {
 
   // The SCD41 is the slowest device on this bus: its datasheet caps SCL at
   // 100 kHz.
-  constexpr unsigned sda_pin = 12;
-  constexpr unsigned scl_pin = 13;
-  i2c_init(i2c0, 100 * 1000);
-  gpio_set_function(sda_pin, GPIO_FUNC_I2C);
-  gpio_set_function(scl_pin, GPIO_FUNC_I2C);
-  gpio_pull_up(sda_pin);
-  gpio_pull_up(scl_pin);
+  {
+    constexpr unsigned sda_pin = 18;
+    constexpr unsigned scl_pin = 19;
+    i2c_init(i2c1, 100 * 1000);
+    gpio_set_function(sda_pin, GPIO_FUNC_I2C);
+    gpio_set_function(scl_pin, GPIO_FUNC_I2C);
+    gpio_pull_up(sda_pin);
+    gpio_pull_up(scl_pin);
+  }
+
+  // The SHT30 and DS3132 share the other bus.
+  {
+    constexpr unsigned sda_pin = 0;
+    constexpr unsigned scl_pin = 1;
+    i2c_init(i2c0, 100 * 1000);
+    gpio_set_function(sda_pin, GPIO_FUNC_I2C);
+    gpio_set_function(scl_pin, GPIO_FUNC_I2C);
+    gpio_pull_up(sda_pin);
+    gpio_pull_up(scl_pin);
+  }
 
   Display display;
   DS3231 clock({.instance = i2c0});
