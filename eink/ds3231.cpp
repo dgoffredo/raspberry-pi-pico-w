@@ -17,6 +17,7 @@ constexpr std::uint8_t control_intcn = 0x04;
 constexpr std::uint8_t control_a2ie = 0x02;
 constexpr std::uint8_t status_a1f = 0x01;
 constexpr std::uint8_t status_a2f = 0x02;
+constexpr std::uint8_t status_osf = 0x80;
 constexpr std::uint8_t month_century = 0x80;
 
 // Convert the binary coded decimal (bcd) value to an integer.
@@ -33,6 +34,18 @@ constexpr std::uint8_t month_century = 0x80;
 //
 int from_bcd(std::uint8_t value) {
   return (value >> 4) * 10 + (value & 0x0f);
+}
+
+std::uint8_t to_bcd(int value) {
+  return static_cast<std::uint8_t>(((value / 10) << 4) | (value % 10));
+}
+
+int day_of_week(int year, int month, int day) {
+  constexpr int offsets[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+  const int shifted = year - (month < 3 ? 1 : 0);
+  const int sunday_based =
+      (shifted + shifted / 4 - shifted / 100 + shifted / 400 + offsets[month - 1] + day) % 7;
+  return sunday_based + 1;
 }
 
 }  // namespace
@@ -146,4 +159,24 @@ bool DS3231::readTime(Datetime* when) {
   when->month = from_bcd(raw[5] & 0x1f);
   when->year = ((raw[5] & month_century) ? 1900 : 2000) + from_bcd(raw[6]);
   return true;
+}
+
+bool DS3231::setTime(const Datetime& when) {
+  const bool nineteen_hundreds = when.year < 2000;
+
+  const std::uint8_t values[7] = {
+      to_bcd(when.second),
+      to_bcd(when.minute),
+      to_bcd(when.hour),
+      static_cast<std::uint8_t>(day_of_week(when.year, when.month, when.day)),
+      to_bcd(when.day),
+      static_cast<std::uint8_t>(to_bcd(when.month) |
+                                (nineteen_hundreds ? month_century : 0)),
+      to_bcd(when.year - (nineteen_hundreds ? 1900 : 2000))};
+
+  if (!writeRegisters(seconds_register, values, sizeof values)) {
+    return false;
+  }
+
+  return updateRegister(status_register, status_osf, 0);
 }

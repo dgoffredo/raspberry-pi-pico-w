@@ -26,7 +26,7 @@ public:
   Result handle_events(std::span<const picoro::GPIOEvent> events) override;
 
   bool await_ready();
-  void await_suspend(std::coroutine_handle<> then);
+  void await_suspend(std::coroutine_handle<>);
   void await_resume();
 
 private:
@@ -62,6 +62,9 @@ public:
   bool clearAlarmFlags();
 
   bool readTime(Datetime* when);
+
+  // Set the clock. `when->day_of_week` is ignored; it is derived from the date.
+  bool setTime(const Datetime& when);
 
 private:
   bool writeRegisters(std::uint8_t first, const std::uint8_t* values, std::size_t count);

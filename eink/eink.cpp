@@ -81,18 +81,83 @@ Display::Time to_12_hour(const DS3231::Datetime& when) {
   return result;
 }
 
-void handle_command(picoline::Console& console, std::string_view line) {
-  console.printf("unrecognized command: \"%.*s\"\n", int(line.size()), line.data());
+bool is_leap_year(int year) {
+  return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+}
+
+int days_in_month(int year, int month) {
+  constexpr int lengths[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month == 2 && is_leap_year(year)) {
+    return 29;
+  }
+  return lengths[month - 1];
+}
+
+bool parse_number(std::string_view text, std::size_t offset, std::size_t width, int* result) {
+  int value = 0;
+  for (std::size_t i = 0; i < width; ++i) {
+    const char ch = text[offset + i];
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+    value = value * 10 + (ch - '0');
+  }
+  *result = value;
+  return true;
+}
+
+bool parse_datetime(std::string_view text, DS3231::Datetime* when) {
+  if (text.size() != 19 || text[4] != '-' || text[7] != '-' ||
+      (text[10] != 'T' && text[10] != ' ') || text[13] != ':' || text[16] != ':') {
+    return false;
+  }
+
+  if (!parse_number(text, 0, 4, &when->year) || !parse_number(text, 5, 2, &when->month) ||
+      !parse_number(text, 8, 2, &when->day) || !parse_number(text, 11, 2, &when->hour) ||
+      !parse_number(text, 14, 2, &when->minute) || !parse_number(text, 17, 2, &when->second)) {
+    return false;
+  }
+
+  return when->year >= 1900 && when->year <= 2099 && when->month >= 1 && when->month <= 12 &&
+         when->day >= 1 && when->day <= days_in_month(when->year, when->month) &&
+         when->hour <= 23 && when->minute <= 59 && when->second <= 59;
+}
+
+void print_help(picoline::Console& console) {
+  console.printf("help                   show this message\n"
+                 "set datetime <when>    set the clock, e.g. 2026-07-29T02:12:37\n");
+}
+
+void handle_command(picoline::Console& console, DS3231& clock, Display& display,
+                    std::string_view line) {
+  constexpr std::string_view set_datetime = "set datetime ";
+
+  if (line == "help" || line == "?") {
+    print_help(console);
+  } else if (line.substr(0, set_datetime.size()) == set_datetime) {
+    DS3231::Datetime when = {};
+    if (!parse_datetime(line.substr(set_datetime.size()), &when)) {
+      console.printf("expected a datetime like 2026-07-29T02:12:37, "
+                     "with a year from 1900 to 2099\n");
+    } else if (!clock.setTime(when)) {
+      console.printf("unable to set the time\n");
+    } else {
+      console.printf("clock set\n");
+      display.time = to_12_hour(when);
+      display.notifyOfUpdate();
+    }
+  } else {
+    console.printf("unrecognized command; try \"help\"\n");
+  }
 }
 
 }  // namespace
 
-picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& console, Display& display) {
-  DS3231 rtc({.instance = i2c0});
-
+picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& console,
+                                      DS3231& clock, Display& display) {
   // Do this before subscribing to the pin, so that a stale alarm flag isn't
   // holding INT/SQW low when the edge interrupt is armed.
-  if (!rtc.configurePerMinuteAlarm()) {
+  if (!clock.configurePerMinuteAlarm()) {
     console.printf("ds3231: cannot configure the per-minute alarm\n");
   }
 
@@ -100,7 +165,7 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
 
   for (;;) {
     DS3231::Datetime now;
-    if (!rtc.readTime(&now)) {
+    if (!clock.readTime(&now)) {
       console.printf("ds3231: cannot read the time\n");
     } else {
       console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d\n", now.year, now.month, now.day,
@@ -111,7 +176,7 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
 
     co_await alarm;
 
-    if (!rtc.clearAlarmFlags()) {
+    if (!clock.clearAlarmFlags()) {
       console.printf("ds3231: cannot acknowledge the alarm\n");
     }
   }
@@ -201,7 +266,12 @@ int main() {
   gpio_pull_up(scl_pin);
 
   Display display;
-  picoline::Console console({.prompt = "eink> ", .on_command = handle_command});
+  DS3231 clock({.instance = i2c0});
+  picoline::Console console(
+      {.prompt = "eink> ",
+       .on_command = [&clock, &display](picoline::Console& console, std::string_view line) {
+         handle_command(console, clock, display, line);
+       }});
 
   // bool success = status_led_init();
   // console.printf("status_led_init result: %d\n", int(success));
@@ -243,7 +313,7 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
-    monitor_clock(ctx, console, display),
+    monitor_clock(ctx, console, clock, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, display),
     monitor_font_button(ctx, console, display),
