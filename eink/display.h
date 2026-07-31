@@ -1,13 +1,15 @@
 #pragma once
 
+#include <fonts.h>
+#include <picoline.h>
+
 #include <adafruit/GFX.h>
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
-#include <fonts.h>
+
+#include <libschrift/schrift.h>
 
 #include <picoro/broadcaster.h>
 #include <picoro/coroutine.h>
-
-#include <libschrift/schrift.h>
 
 #include <cstdint>
 #include <functional>
@@ -67,6 +69,7 @@ private:
 };
 
 picoro::Coroutine<void> display_server(
+    picoline::Console& console,
     adafruit::ThinkInk_266_Grayscale4_MFGN& eink,
     Display& display);
 

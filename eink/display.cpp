@@ -152,7 +152,7 @@ Display::UpdateAwaitable Display::waitForUpdate() {
     return UpdateAwaitable(*this);
 }
 
-picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
+picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
   const FontInfo* font_info = nullptr;
   SFT_Font* font = nullptr;
   Display::Time time = {};
@@ -177,7 +177,7 @@ picoro::Coroutine<void> display_server(adafruit::ThinkInk_266_Grayscale4_MFGN& e
       }
       font = sft_loadmem(wanted->ttf.data(), wanted->ttf.size());
       if (font == nullptr) {
-        std::printf("truetype: failed to load embedded font\n");
+        console.printf("truetype: failed to load embedded font\n");
         co_return;
       }
       font_info = wanted;
