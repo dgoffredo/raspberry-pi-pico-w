@@ -75,10 +75,13 @@ Display::Refresh font_name_message(adafruit::GFX& eink, const FontInfo& font_inf
   return Display::Refresh::partial;
 }
 
-picoro::Coroutine<void> commit_font(async_context_t* ctx, Display& display, unsigned id) {
+picoro::Coroutine<void> commit_font(async_context_t* ctx, picoline::Console& console,
+                                    SettingsStore& store, const Timezone& timezone,
+                                    Display& display, unsigned id) {
   co_await picoro::sleep_for(ctx, font_preview_linger);
   if (display.customMessageID() == id) {
     display.clearCustomMessage();
     display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
   }
 }

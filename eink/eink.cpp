@@ -3,6 +3,7 @@
 #include <ds3231.h>
 #include <font_select.h>
 #include <picoline.h>
+#include <settings.h>
 #include <timezone.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
@@ -30,8 +31,55 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <iterator>
 #include <string_view>
+
+namespace {
+
+void gather_settings(const Timezone& timezone, const Display& display, Settings* settings) {
+  std::memset(settings, 0, sizeof *settings);
+  settings->temperature_unit =
+      display.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F';
+  std::snprintf(settings->font, sizeof settings->font, "%s",
+                (display.font ? display.font : fonts)->name);
+  std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
+}
+
+void apply_settings(const Settings& settings, Timezone& timezone, Display& display) {
+  if (settings.temperature_unit == 'C') {
+    display.temperature.unit = Display::Temperature::Unit::Celsius;
+  } else if (settings.temperature_unit == 'F') {
+    display.temperature.unit = Display::Temperature::Unit::Fahrenheit;
+  }
+
+  if (settings.font[0]) {
+    for (const FontInfo& font : fonts) {
+      if (std::strcmp(font.name, settings.font) == 0) {
+        display.font = &font;
+        break;
+      }
+    }
+  }
+
+  if (settings.time_zone[0]) {
+    timezone.setZone(settings.time_zone);
+  }
+}
+
+}  // namespace
+
+void save_settings(picoline::Console& console, SettingsStore& store, const Timezone& timezone,
+                   const Display& display) {
+  Settings settings;
+  gather_settings(timezone, display, &settings);
+  console.printf("Saving settings...\n");
+  if (!store.save(settings)) {
+    console.printf("settings: unable to save\n");
+  } else {
+    console.printf("Settings saved.\n");
+  }
+}
 
 picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, picoline::Console& console, Display& display) {
   Button button({.ctx = ctx, .gpio_pin = 14});
@@ -43,7 +91,9 @@ picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, picoline::C
   }
 }
 
-picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console, Display& display) {
+picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
+                                            SettingsStore& store, Timezone& timezone,
+                                            Display& display) {
   Button button({.ctx = ctx, .gpio_pin = 15});
   for (;;) {
     co_await button;
@@ -53,11 +103,14 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Cons
 
     display.setCustomMessage(font_name_message);
     display.notifyOfUpdate();
-    commit_font(ctx, display, display.customMessageID()).detach();
+    commit_font(ctx, console, store, timezone, display, display.customMessageID()).detach();
   }
 }
 
-picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx, picoline::Console& console, Display& display) {
+picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx,
+                                                        picoline::Console& console,
+                                                        SettingsStore& store, Timezone& timezone,
+                                                        Display& display) {
   Button button({.ctx = ctx, .gpio_pin = 18});
   for (;;) {
     co_await button;
@@ -68,6 +121,7 @@ picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx, pi
       display.temperature.unit = Display::Temperature::Unit::Celsius;
     }
     display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
   }
 }
 
@@ -126,9 +180,25 @@ bool parse_datetime(std::string_view text, DS3231::Datetime* when) {
 
 void print_help(picoline::Console& console) {
   console.printf("help                   show this message\n"
+                 "get settings           show the settings and where they are stored\n"
                  "get timezone           show the configured time zone\n"
                  "set datetime <when>    set the clock in UTC, e.g. 2026-07-29T02:12:37\n"
-                 "set timezone <name>    set the time zone, e.g. America/New_York\n");
+                 "set timezone <name>    set the time zone, e.g. America/New_York\n"
+                 "clear settings         erase the settings sector\n");
+}
+
+void print_settings(picoline::Console& console, SettingsStore& store, Timezone& timezone,
+                    Display& display) {
+  Settings settings;
+  gather_settings(timezone, display, &settings);
+  console.printf("font          %s\n", settings.font);
+  console.printf("time zone     %s\n", settings.time_zone);
+  console.printf("unit          %c\n", settings.temperature_unit);
+  if (store.slot() < 0) {
+    console.printf("stored in     nothing stored yet\n");
+  } else {
+    console.printf("stored in     slot %d\n", store.slot());
+  }
 }
 
 void show_local_time(Timezone& timezone, Display& display, const DS3231::Datetime& utc) {
@@ -152,13 +222,17 @@ void print_timezone(picoline::Console& console, DS3231& clock, Timezone& timezon
                  minutes / 60, std::abs(minutes % 60));
 }
 
-void handle_command(picoline::Console& console, DS3231& clock, Timezone& timezone,
-                    Display& display, std::string_view line) {
+void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& store,
+                    Timezone& timezone, Display& display, std::string_view line) {
   constexpr std::string_view set_datetime = "set datetime ";
   constexpr std::string_view set_timezone = "set timezone ";
 
   if (line == "help" || line == "?") {
     print_help(console);
+  } else if (line == "get settings") {
+    print_settings(console, store, timezone, display);
+  } else if (line == "clear settings") {
+    console.printf(store.clear() ? "settings erased\n" : "unable to erase the settings\n");
   } else if (line == "get timezone") {
     print_timezone(console, clock, timezone);
   } else if (line.substr(0, set_datetime.size()) == set_datetime) {
@@ -182,6 +256,7 @@ void handle_command(picoline::Console& console, DS3231& clock, Timezone& timezon
       if (clock.readTime(&utc)) {
         show_local_time(timezone, display, utc);
       }
+      save_settings(console, store, timezone, display);
     }
   } else {
     console.printf("unrecognized command; try \"help\"\n");
@@ -304,12 +379,19 @@ int main() {
   Display display;
   DS3231 clock({.instance = i2c0});
   Timezone timezone;
+  SettingsStore store;
   picoline::Console console(
       {.prompt = "eink> ",
-       .on_command = [&clock, &timezone, &display](picoline::Console& console,
-                                                   std::string_view line) {
-         handle_command(console, clock, timezone, display, line);
+       .on_command = [&](picoline::Console& console, std::string_view line) {
+         handle_command(console, clock, store, timezone, display, line);
        }});
+
+  {
+    Settings settings;
+    if (store.load(&settings)) {
+      apply_settings(settings, timezone, display);
+    }
+  }
 
   // bool success = status_led_init();
   // console.printf("status_led_init result: %d\n", int(success));
@@ -338,8 +420,7 @@ int main() {
       return 3;
   }
 
-  // Do some WiFi chip setup here, just so that we can use the LED
-  // immediately. The rest of the setup happens in `coroutine_main`.
+  // Do some WiFi chip setup here, just so that we can use the LED.
   cyw43_arch_set_async_context(ctx);
   // 🇺🇸 🦅
   if (cyw43_arch_init_with_country(CYW43_COUNTRY_USA)) {
@@ -353,7 +434,7 @@ int main() {
     display_server(console, eink, display),
     monitor_clock(ctx, console, clock, timezone, display),
     monitor_sensors(ctx, console, display),
-    monitor_temperature_unit_button(ctx, console, display),
-    monitor_font_button(ctx, console, display),
+    monitor_temperature_unit_button(ctx, console, store, timezone, display),
+    monitor_font_button(ctx, console, store, timezone, display),
     monitor_refresh_button(ctx, console, display));
 }
