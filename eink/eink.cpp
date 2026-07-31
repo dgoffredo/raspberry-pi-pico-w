@@ -303,11 +303,11 @@ int main() {
 
   Display display;
   DS3231 clock({.instance = i2c0});
-  static Timezone timezone;
+  Timezone timezone;
   picoline::Console console(
       {.prompt = "eink> ",
-       .on_command = [&clock, &display](picoline::Console& console,
-                                        std::string_view line) {
+       .on_command = [&clock, &timezone, &display](picoline::Console& console,
+                                                   std::string_view line) {
          handle_command(console, clock, timezone, display, line);
        }});
 

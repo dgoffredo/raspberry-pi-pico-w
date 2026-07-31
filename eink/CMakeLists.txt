@@ -75,6 +75,12 @@ target_include_directories(eink PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/lwipopts
         )
 
+# The SDK default is 0x800, which is not enough once `main` holds objects like
+# `Timezone`. 0x1000 fills SCRATCH_Y exactly.
+target_compile_definitions(eink PRIVATE
+        PICO_STACK_SIZE=0x1000
+        )
+
 add_subdirectory(adafruit)
 add_subdirectory(picoro)
 
