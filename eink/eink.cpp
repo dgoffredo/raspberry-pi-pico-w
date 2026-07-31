@@ -3,6 +3,7 @@
 #include <ds3231.h>
 #include <font_select.h>
 #include <picoline.h>
+#include <timezone.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
@@ -125,15 +126,41 @@ bool parse_datetime(std::string_view text, DS3231::Datetime* when) {
 
 void print_help(picoline::Console& console) {
   console.printf("help                   show this message\n"
-                 "set datetime <when>    set the clock, e.g. 2026-07-29T02:12:37\n");
+                 "get timezone           show the configured time zone\n"
+                 "set datetime <when>    set the clock in UTC, e.g. 2026-07-29T02:12:37\n"
+                 "set timezone <name>    set the time zone, e.g. America/New_York\n");
 }
 
-void handle_command(picoline::Console& console, DS3231& clock, Display& display,
-                    std::string_view line) {
+void show_local_time(Timezone& timezone, Display& display, const DS3231::Datetime& utc) {
+  DS3231::Datetime local;
+  if (timezone.localize(utc, &local)) {
+    display.time = to_12_hour(local);
+    display.notifyOfUpdate();
+  }
+}
+
+void print_timezone(picoline::Console& console, DS3231& clock, Timezone& timezone) {
+  DS3231::Datetime utc;
+  Timezone::Offset offset;
+  if (!clock.readTime(&utc) || !timezone.offsetAt(utc, &offset)) {
+    console.printf("%s\n", timezone.zoneName());
+    return;
+  }
+
+  const int minutes = offset.seconds / 60;
+  console.printf("%s (%s, UTC%+03d:%02d)\n", timezone.zoneName(), offset.abbreviation,
+                 minutes / 60, std::abs(minutes % 60));
+}
+
+void handle_command(picoline::Console& console, DS3231& clock, Timezone& timezone,
+                    Display& display, std::string_view line) {
   constexpr std::string_view set_datetime = "set datetime ";
+  constexpr std::string_view set_timezone = "set timezone ";
 
   if (line == "help" || line == "?") {
     print_help(console);
+  } else if (line == "get timezone") {
+    print_timezone(console, clock, timezone);
   } else if (line.substr(0, set_datetime.size()) == set_datetime) {
     DS3231::Datetime when = {};
     if (!parse_datetime(line.substr(set_datetime.size()), &when)) {
@@ -143,8 +170,18 @@ void handle_command(picoline::Console& console, DS3231& clock, Display& display,
       console.printf("unable to set the time\n");
     } else {
       console.printf("clock set\n");
-      display.time = to_12_hour(when);
-      display.notifyOfUpdate();
+      show_local_time(timezone, display, when);
+    }
+  } else if (line.substr(0, set_timezone.size()) == set_timezone) {
+    if (!timezone.setZone(line.substr(set_timezone.size()))) {
+      console.printf("unrecognized time zone; expected an IANA name "
+                     "like America/New_York\n");
+    } else {
+      print_timezone(console, clock, timezone);
+      DS3231::Datetime utc;
+      if (clock.readTime(&utc)) {
+        show_local_time(timezone, display, utc);
+      }
     }
   } else {
     console.printf("unrecognized command; try \"help\"\n");
@@ -154,7 +191,7 @@ void handle_command(picoline::Console& console, DS3231& clock, Display& display,
 }  // namespace
 
 picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& console,
-                                      DS3231& clock, Display& display) {
+                                      DS3231& clock, Timezone& timezone, Display& display) {
   // Do this before subscribing to the pin, so that a stale alarm flag isn't
   // holding INT/SQW low when the edge interrupt is armed.
   if (!clock.configurePerMinuteAlarm()) {
@@ -168,10 +205,9 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
     if (!clock.readTime(&now)) {
       console.printf("ds3231: cannot read the time\n");
     } else {
-      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d\n", now.year, now.month, now.day,
+      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
                   now.hour, now.minute, now.second);
-      display.time = to_12_hour(now);
-      display.notifyOfUpdate();
+      show_local_time(timezone, display, now);
     }
 
     co_await alarm;
@@ -267,10 +303,12 @@ int main() {
 
   Display display;
   DS3231 clock({.instance = i2c0});
+  static Timezone timezone;
   picoline::Console console(
       {.prompt = "eink> ",
-       .on_command = [&clock, &display](picoline::Console& console, std::string_view line) {
-         handle_command(console, clock, display, line);
+       .on_command = [&clock, &display](picoline::Console& console,
+                                        std::string_view line) {
+         handle_command(console, clock, timezone, display, line);
        }});
 
   // bool success = status_led_init();
@@ -313,7 +351,7 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
-    monitor_clock(ctx, console, clock, display),
+    monitor_clock(ctx, console, clock, timezone, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, display),
     monitor_font_button(ctx, console, display),

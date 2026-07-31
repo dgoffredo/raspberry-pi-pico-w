@@ -53,10 +53,21 @@ add_font(font_noto_serif_regular
         SOURCE "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"
         GLYPHS "${FONT_TEXT}")
 
-add_executable(eink eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp libschrift/schrift.c)
+file(GLOB ACETIMEC_SOURCES CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_LIST_DIR}/acetimec/src/acetimec/*.c
+        ${CMAKE_CURRENT_LIST_DIR}/acetimec/src/zonedb2025/*.c)
+
+add_library(acetimec STATIC
+        ${ACETIMEC_SOURCES}
+        ${CMAKE_CURRENT_LIST_DIR}/acetimec/src/zoneinfo/zone_info_utils.c)
+
+target_include_directories(acetimec SYSTEM PUBLIC
+        ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
+
+add_executable(eink eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp timezone.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp
+set_source_files_properties(eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp timezone.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # Make our lwipopts.h visible to lwIP, which includes it.
@@ -68,6 +79,7 @@ add_subdirectory(adafruit)
 add_subdirectory(picoro)
 
 target_link_libraries(eink
+        acetimec
         adafruit
         font_comic_sans_bold
         font_lato_light
