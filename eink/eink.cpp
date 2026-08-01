@@ -273,7 +273,7 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
     console.printf("ds3231: cannot configure the per-minute alarm\n");
   }
 
-  Alarm alarm({.ctx = ctx, .gpio_pin = 10});
+  Alarm alarm({.ctx = ctx, .gpio_pin = 14});
 
   for (;;) {
     DS3231::Datetime now;
