@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
 
 set(PICO_BOARD "pico2_w" CACHE STRING "The particular Raspberry Pi Pico board")
+# set(PICO_PLATFORM "rp2350-riscv" CACHE STRING "The target platform on the Pico board")
 set(PICO_SDK_PATH "./pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
 
 include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
@@ -79,6 +80,11 @@ target_include_directories(eink PRIVATE
 # `Timezone`. 0x1000 fills SCRATCH_Y exactly.
 target_compile_definitions(eink PRIVATE
         PICO_STACK_SIZE=0x1000
+
+        # We use the CYW43 only for the on-board LED, so the driver does not
+        # need lwIP. Undefined, this defaults to 1 and pulls in the TCP/IP
+        # stack along with its timers.
+        CYW43_LWIP=0
         )
 
 add_subdirectory(adafruit)
@@ -103,7 +109,7 @@ target_link_libraries(eink
         picoro_sleep
 
         # pico_status_led
-        pico_cyw43_arch_lwip_poll
+        pico_cyw43_arch_poll
         pico_stdlib
         pico_time
 

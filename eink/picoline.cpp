@@ -190,7 +190,7 @@ Console::PromptGuard::~PromptGuard() {
   if (redraw) {
     editor.drawPrompt();
   }
-  std::fflush(stdout);
+  stdio_flush();
 }
 
 Console::Console(Options options)
@@ -238,7 +238,7 @@ bool Console::begin(async_context_t* ctx) {
   stdio_set_chars_available_callback(onCharsAvailable, this);
 
   editor.drawPrompt();
-  std::fflush(stdout);
+  stdio_flush();
   return true;
 }
 
@@ -300,7 +300,7 @@ void Console::feedEditor(async_context_t* ctx, async_when_pending_worker_t* work
     break;
   }
 
-  std::fflush(stdout);
+  stdio_flush();
 }
 
 void Console::dispatch() {
@@ -315,7 +315,7 @@ void Console::dispatch() {
 
   editor.releaseLine();
   editor.drawPrompt();
-  std::fflush(stdout);
+  stdio_flush();
 }
 
 }  // namespace picoline

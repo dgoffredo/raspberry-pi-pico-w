@@ -82,6 +82,19 @@ void save_settings(picoline::Console& console, SettingsStore& store, const Timez
   }
 }
 
+picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
+  const std::size_t start = display.font ? std::size_t(display.font - fonts) : 0;
+  for (auto i = (start + 1) % std::size(fonts); i != start; i = (i + 1) % std::size(fonts)) {
+    display.font = fonts + i;
+    display.setCustomMessage(font_name_message);
+    display.notifyOfUpdate();
+    co_await picoro::sleep_for(ctx, std::chrono::seconds(3));
+  }
+
+  display.clearCustomMessage();
+  display.notifyOfUpdate();
+}
+
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
                                             SettingsStore& store, Timezone& timezone,
                                             Display& display) {
@@ -213,10 +226,11 @@ void print_timezone(picoline::Console& console, DS3231& clock, Timezone& timezon
                  minutes / 60, std::abs(minutes % 60));
 }
 
-void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& store,
+void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& clock, SettingsStore& store,
                     Timezone& timezone, Display& display, std::string_view line) {
   constexpr std::string_view set_datetime = "set datetime ";
   constexpr std::string_view set_timezone = "set timezone ";
+  constexpr std::string_view set_font = "set font";
 
   if (line == "help" || line == "?") {
     print_help(console);
@@ -226,7 +240,7 @@ void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& st
     console.printf(store.clear() ? "settings erased\n" : "unable to erase the settings\n");
   } else if (line == "get timezone") {
     print_timezone(console, clock, timezone);
-  } else if (line.substr(0, set_datetime.size()) == set_datetime) {
+  } else if (line.starts_with(set_datetime)) {
     DS3231::Datetime when = {};
     if (!parse_datetime(line.substr(set_datetime.size()), &when)) {
       console.printf("expected a datetime like 2026-07-29T02:12:37, "
@@ -237,7 +251,7 @@ void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& st
       console.printf("clock set\n");
       show_local_time(timezone, display, when);
     }
-  } else if (line.substr(0, set_timezone.size()) == set_timezone) {
+  } else if (line.starts_with(set_timezone)) {
     if (!timezone.setZone(line.substr(set_timezone.size()))) {
       console.printf("unrecognized time zone; expected an IANA name "
                      "like America/New_York\n");
@@ -249,6 +263,15 @@ void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& st
       }
       save_settings(console, store, timezone, display);
     }
+  } else if (line == "show counts") {
+    double upper_bound = 1.0;
+    for (unsigned bucket = 0; bucket < std::size(picoro::counts); ++bucket, upper_bound *= 2.5) {
+      console.printf("%f %lld\n", upper_bound, picoro::counts[bucket]);
+    }
+  } else if (line == "font demo") {
+    font_demo(ctx, display).detach();
+  } else if (line.starts_with(set_font)) {
+    // TODO
   } else {
     console.printf("unrecognized command; try \"help\"\n");
   }
@@ -372,6 +395,13 @@ int main() {
   // The SHT30 and DS3132 share the other bus.
   init_i2c_bus(peripherals.sht30_ds3231_bus);
 
+  async_context_poll_t context = {};
+  if (!async_context_poll_init_with_defaults(&context)) {
+      std::printf("Failed to initialize async_context_poll_t\n");
+      return 1;
+  }
+  async_context_t *const ctx = &context.core;
+
   Display display;
   DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index)});
   Timezone timezone;
@@ -379,7 +409,7 @@ int main() {
   picoline::Console console(
       {.prompt = "eink> ",
        .on_command = [&](picoline::Console& console, std::string_view line) {
-         handle_command(console, clock, store, timezone, display, line);
+         handle_command(ctx, console, clock, store, timezone, display, line);
        }});
 
   {
@@ -404,25 +434,20 @@ int main() {
     console.printf("Thanks for coming along.\n");
   }
 
-  async_context_poll_t context = {};
-  if (!async_context_poll_init_with_defaults(&context)) {
-      console.printf("Failed to initialize async_context_poll_t\n");
-      return 1;
-  }
-  async_context_t *const ctx = &context.core;
-
   if (!console.begin(ctx)) {
       console.printf("failed to start the console\n");
       return 3;
   }
 
   // Do some WiFi chip setup here, just so that we can use the LED.
+  /* TODO
   cyw43_arch_set_async_context(ctx);
   // 🇺🇸 🦅
   if (cyw43_arch_init_with_country(CYW43_COUNTRY_USA)) {
       console.printf("failed to initialize WiFi\n");
       return 2;
   }
+  */
 
   adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
 

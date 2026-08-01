@@ -21,10 +21,11 @@ constexpr int kPartialsPerFull = 20;
 template <typename T>
 picoro::Coroutine<T> withLED(picoro::Coroutine<T> inner)
 {
-    struct Guard {
+    // TODO
+    /*struct Guard {
         Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1); }
         ~Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0); }
-    } guard;
+    } guard;*/
 
     co_return co_await inner;
 }
