@@ -66,7 +66,18 @@ typedef enum {
 /**************************************************************************/
 class EPD : public GFX {
  public:
-  EPD(int width, int height, async_context_t* ctx);
+  struct Pins {
+    unsigned spi_index;
+    unsigned sck_gpio;
+    unsigned mosi_gpio;
+    unsigned chip_select_gpio;
+    unsigned data_command_gpio;
+    unsigned reset_gpio;
+    unsigned busy_gpio;
+    unsigned enable_gpio;
+  };
+
+  EPD(int width, int height, async_context_t* ctx, const Pins& pins);
   ~EPD();
 
   picoro::Coroutine<void> begin();

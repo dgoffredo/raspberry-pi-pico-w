@@ -44,7 +44,7 @@ extern const uint8_t ssd1680_fpc7519_init_code[];
 /**************************************************************************/
 class SSD1680 : public EPD {
  public:
-  SSD1680(int width, int height, async_context_t* ctx);
+  SSD1680(int width, int height, async_context_t* ctx, const EPD::Pins& pins);
   ~SSD1680();
 
   picoro::Coroutine<void> begin();

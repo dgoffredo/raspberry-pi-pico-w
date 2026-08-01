@@ -59,18 +59,19 @@ namespace adafruit {
     @param BUSY the busy pin to use
 */
 /**************************************************************************/
-EPD::EPD(int width, int height, async_context_t* ctx)
-    : GFX(width, height), _ctx(ctx), _spi(spi1) {
+EPD::EPD(int width, int height, async_context_t* ctx, const Pins& pins)
+    : GFX(width, height), _ctx(ctx), _spi(SPI_INSTANCE(pins.spi_index)) {
     // See <https://learn.adafruit.com/adafruit-eink-display-breakouts/pinouts#eink-breakout-friend-3031132>.
     // Remember that these are the GP pin numbers, not the physical pin numbers.
-    constexpr unsigned pin_SCK = 10; // SPI1 SCK GP10
-    constexpr unsigned pin_MOSI = 11; // SPI1 TX GP11
-    constexpr unsigned pin_ECS = 6; // GP6 (not using the SPI mode)
-    constexpr unsigned pin_DC = 7; // GP7 (not using the SPI mode)
-    constexpr unsigned pin_RST = 8; // GP8 (not using the SPI mode)
-    constexpr unsigned pin_BUSY = 9; // GP9 (not using the SPI mode)
-    constexpr unsigned pin_ENABLE = 12; // GP12 (not using the SPI mode)
-    // pin_MISO would be the RX pin (e.g. SPI0 RX GP0), but we're not using it.
+    const unsigned pin_SCK = pins.sck_gpio;
+    const unsigned pin_MOSI = pins.mosi_gpio;
+    const unsigned pin_ECS = pins.chip_select_gpio;
+    const unsigned pin_DC = pins.data_command_gpio;
+    const unsigned pin_RST = pins.reset_gpio;
+    const unsigned pin_BUSY = pins.busy_gpio;
+    const unsigned pin_ENABLE = pins.enable_gpio;
+    // The breakout has no pad for the SPI peripheral's CSn, and MISO serves
+    // only its SD card and SRAM, so neither is wired.
 
   _cs_pin = pin_ECS;
   _reset_pin = pin_RST;

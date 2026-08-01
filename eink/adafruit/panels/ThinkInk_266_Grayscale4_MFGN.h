@@ -119,8 +119,8 @@ static const uint8_t ti_266mfgn_gray4_lut_code[] = {
 
 class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
  public:
-  explicit ThinkInk_266_Grayscale4_MFGN(async_context_t* ctx)
-      : SSD1680(296, 152, ctx) {}
+  ThinkInk_266_Grayscale4_MFGN(async_context_t* ctx, const EPD::Pins& pins)
+      : SSD1680(296, 152, ctx, pins) {}
 
   // Index of the WRITE_BORDER argument byte in ti_266mfgn_gray4_init_code.
   static constexpr int kGray4BorderIndex = 14;

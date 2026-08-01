@@ -118,8 +118,8 @@ const uint8_t ssd1680_fpc7519_init_code[] {
   EPD(int width, int height, int16_t DC, int16_t RST, int16_t CS, int16_t BUSY);
 */
 /**************************************************************************/
-SSD1680::SSD1680(int width, int height, async_context_t* ctx)
-    : EPD(width, height, ctx) {
+SSD1680::SSD1680(int width, int height, async_context_t* ctx, const EPD::Pins& pins)
+    : EPD(width, height, ctx, pins) {
   _init();
 }
 

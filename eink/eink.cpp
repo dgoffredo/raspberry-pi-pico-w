@@ -2,6 +2,7 @@
 #include <display.h>
 #include <ds3231.h>
 #include <font_select.h>
+#include <peripherals.h>
 #include <picoline.h>
 #include <settings.h>
 #include <timezone.h>
@@ -81,20 +82,10 @@ void save_settings(picoline::Console& console, SettingsStore& store, const Timez
   }
 }
 
-picoro::Coroutine<void> monitor_refresh_button(async_context_t* ctx, picoline::Console& console, Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = 14});
-  for (;;) {
-    co_await button;
-    console.printf("You pressed the third button.\n");
-    display.requestFullRefresh();
-    display.notifyOfUpdate();
-  }
-}
-
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
                                             SettingsStore& store, Timezone& timezone,
                                             Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = 22});
+  Button button({.ctx = ctx, .gpio_pin = peripherals.font_button_gpio});
   for (;;) {
     co_await button;
     const std::size_t current = display.font ? std::size_t(display.font - fonts) : 0;
@@ -111,7 +102,7 @@ picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx,
                                                         picoline::Console& console,
                                                         SettingsStore& store, Timezone& timezone,
                                                         Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = 15});
+  Button button({.ctx = ctx, .gpio_pin = peripherals.temperature_unit_button_gpio});
   for (;;) {
     co_await button;
     console.printf("You pressed the button.\n");
@@ -263,6 +254,14 @@ void handle_command(picoline::Console& console, DS3231& clock, SettingsStore& st
   }
 }
 
+void init_i2c_bus(const Peripherals::I2CBus& bus) {
+  i2c_init(I2C_INSTANCE(bus.i2c_index), bus.baud_rate_hz);
+  gpio_set_function(bus.sda_gpio, GPIO_FUNC_I2C);
+  gpio_set_function(bus.scl_gpio, GPIO_FUNC_I2C);
+  gpio_pull_up(bus.sda_gpio);
+  gpio_pull_up(bus.scl_gpio);
+}
+
 }  // namespace
 
 picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& console,
@@ -273,7 +272,7 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
     console.printf("ds3231: cannot configure the per-minute alarm\n");
   }
 
-  Alarm alarm({.ctx = ctx, .gpio_pin = 14});
+  Alarm alarm({.ctx = ctx, .gpio_pin = peripherals.ds3231_alarm_gpio});
 
   for (;;) {
     DS3231::Datetime now;
@@ -295,10 +294,10 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
 
 picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
   picoro::sensirion::SCD4x scd41{ctx};
-  scd41.device.instance = i2c1;
+  scd41.device.instance = I2C_INSTANCE(peripherals.scd41_bus.i2c_index);
 
   picoro::sensirion::SHT3x sht30{ctx};
-  sht30.device.instance = i2c0;
+  sht30.device.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index);
 
   // The SCD4x datasheet asks for 1000 ms after power-up before any command.
   co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
@@ -368,29 +367,13 @@ int main() {
 
   // The SCD41 is the slowest device on this bus: its datasheet caps SCL at
   // 100 kHz.
-  {
-    constexpr unsigned sda_pin = 18;
-    constexpr unsigned scl_pin = 19;
-    i2c_init(i2c1, 100 * 1000);
-    gpio_set_function(sda_pin, GPIO_FUNC_I2C);
-    gpio_set_function(scl_pin, GPIO_FUNC_I2C);
-    gpio_pull_up(sda_pin);
-    gpio_pull_up(scl_pin);
-  }
+  init_i2c_bus(peripherals.scd41_bus);
 
   // The SHT30 and DS3132 share the other bus.
-  {
-    constexpr unsigned sda_pin = 0;
-    constexpr unsigned scl_pin = 1;
-    i2c_init(i2c0, 100 * 1000);
-    gpio_set_function(sda_pin, GPIO_FUNC_I2C);
-    gpio_set_function(scl_pin, GPIO_FUNC_I2C);
-    gpio_pull_up(sda_pin);
-    gpio_pull_up(scl_pin);
-  }
+  init_i2c_bus(peripherals.sht30_ds3231_bus);
 
   Display display;
-  DS3231 clock({.instance = i2c0});
+  DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index)});
   Timezone timezone;
   SettingsStore store;
   picoline::Console console(
@@ -441,13 +424,12 @@ int main() {
       return 2;
   }
 
-  adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx};
+  adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
     monitor_clock(ctx, console, clock, timezone, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
-    monitor_font_button(ctx, console, store, timezone, display),
-    monitor_refresh_button(ctx, console, display));
+    monitor_font_button(ctx, console, store, timezone, display));
 }
