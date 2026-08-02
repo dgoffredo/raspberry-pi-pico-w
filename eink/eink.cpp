@@ -34,6 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <spanstream>
 #include <string_view>
 
 namespace {
@@ -84,13 +85,16 @@ void save_settings(picoline::Console& console, SettingsStore& store, const Timez
 
 picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
   const std::size_t start = display.font ? std::size_t(display.font - fonts) : 0;
-  for (auto i = (start + 1) % std::size(fonts); i != start; i = (i + 1) % std::size(fonts)) {
+  auto i = start;
+  do {
     display.font = fonts + i;
     display.setCustomMessage(font_name_message);
     display.notifyOfUpdate();
     co_await picoro::sleep_for(ctx, std::chrono::seconds(3));
-  }
+    i = (i + 1) % std::size(fonts);
+  } while (i != start);
 
+  display.font = fonts + start;
   display.clearCustomMessage();
   display.notifyOfUpdate();
 }
@@ -183,12 +187,17 @@ bool parse_datetime(std::string_view text, DS3231::Datetime* when) {
 }
 
 void print_help(picoline::Console& console) {
-  console.printf("help                   show this message\n"
-                 "get settings           show the settings and where they are stored\n"
-                 "get timezone           show the configured time zone\n"
-                 "set datetime <when>    set the clock in UTC, e.g. 2026-07-29T02:12:37\n"
-                 "set timezone <name>    set the time zone, e.g. America/New_York\n"
-                 "clear settings         erase the settings sector\n");
+  console.printf(
+    "help                   show this message\n"
+    "show settings          show the settings and where they are stored\n"
+    "show timezone          show the configured time zone\n"
+    "set datetime <when>    set the clock in UTC, e.g. 2026-07-29T02:12:37\n"
+    "set timezone <name>    set the time zone, e.g. America/New_York\n"
+    "clear settings         erase the settings sector\n"
+    "font demo              render each font's name in that font on the eink display\n"
+    "show font\n"
+    "show fonts             list the supported fonts by number\n"
+    "set font <number>      set the current font by number\n");
 }
 
 void print_settings(picoline::Console& console, SettingsStore& store, Timezone& timezone,
@@ -230,15 +239,15 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
                     Timezone& timezone, Display& display, std::string_view line) {
   constexpr std::string_view set_datetime = "set datetime ";
   constexpr std::string_view set_timezone = "set timezone ";
-  constexpr std::string_view set_font = "set font";
+  constexpr std::string_view set_font = "set font ";
 
   if (line == "help" || line == "?") {
     print_help(console);
-  } else if (line == "get settings") {
+  } else if (line == "show settings") {
     print_settings(console, store, timezone, display);
   } else if (line == "clear settings") {
     console.printf(store.clear() ? "settings erased\n" : "unable to erase the settings\n");
-  } else if (line == "get timezone") {
+  } else if (line == "show timezone") {
     print_timezone(console, clock, timezone);
   } else if (line.starts_with(set_datetime)) {
     DS3231::Datetime when = {};
@@ -270,8 +279,26 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     }
   } else if (line == "font demo") {
     font_demo(ctx, display).detach();
+  } else if (line == "show font" || line == "show fonts") {
+    for (std::size_t i = 0; i < std::size(fonts); ++i) {
+      console.printf("%d %s %s\n", int(i), (fonts + i == display.font ? "(current)" : "         "), fonts[i].name);
+    }
   } else if (line.starts_with(set_font)) {
-    // TODO
+    const auto suffix = line.substr(set_font.size());
+    std::ispanstream stream(suffix);
+    std::size_t i;
+    stream >> i;
+    if (!stream) {
+      console.printf("Invalid font number: %.*s\n", int(suffix.size()), suffix.data());
+      return;
+    }
+    if (i >= std::size(fonts)) {
+      console.printf("Font number (%d) out of range. See \"show fonts\".\n", int(i));
+      return;
+    }
+    display.font = fonts + i;
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
   } else {
     console.printf("unrecognized command; try \"help\"\n");
   }

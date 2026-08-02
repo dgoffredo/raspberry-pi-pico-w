@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
 
 set(PICO_BOARD "pico2_w" CACHE STRING "The particular Raspberry Pi Pico board")
-# set(PICO_PLATFORM "rp2350-riscv" CACHE STRING "The target platform on the Pico board")
+set(PICO_PLATFORM "rp2350-riscv" CACHE STRING "The target platform on the Pico board")
 set(PICO_SDK_PATH "./pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
 
 include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
@@ -9,7 +9,7 @@ include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
 project(eink CXX C ASM)
 
 set(CMAKE_C_STANDARD 11)
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 
 pico_sdk_init()
 
@@ -85,6 +85,16 @@ target_compile_definitions(eink PRIVATE
         # need lwIP. Undefined, this defaults to 1 and pulls in the TCP/IP
         # stack along with its timers.
         CYW43_LWIP=0
+
+        # SDK 2.3.0 added a workaround (on by default for RP2350, which uses
+        # software spin locks due to errata E2) that inserts an extra `__wfe()`
+        # into the blocking sync waits, to swallow the spurious event that
+        # `spin_unlock` emits. It appears to lose real wakeups: the poll
+        # context oversleeps, so console output stalls until an unrelated
+        # interrupt happens to wake the core. 0 restores the 2.2.0 behavior,
+        # where those waits spin instead of sleeping -- costs idle power, not
+        # correctness.
+        PICO_SYNC_RP2350_SPIN_LOCK_WORKAROUND=0
         )
 
 add_subdirectory(adafruit)
