@@ -1,3 +1,48 @@
+# Shorts
+Run `shorts` if any of the above pointed at the wiring.
+
+Type `help` for individual tests.
+
+troubleshoot> shorts
+  pin-to-pin short scan
+    Powering the breakout down first so it cannot fight the test.
+    STUCK: CS (GPIO 6) is driven HIGH with the breakout unpowered
+    STUCK: DC (GPIO 7) is driven HIGH with the breakout unpowered
+    STUCK: RESET (GPIO 8) is driven HIGH with the breakout unpowered
+    STUCK: BUSY (GPIO 9) is driven HIGH with the breakout unpowered
+    STUCK: SCK (GPIO 10) is driven HIGH with the breakout unpowered
+    STUCK: MOSI (GPIO 11) is driven HIGH with the breakout unpowered
+    STUCK: ENABLE (GPIO 12) is driven HIGH with the breakout unpowered
+    SHORT: CS (GPIO 6) and DC (GPIO 7) are connected
+    SHORT: CS (GPIO 6) and RESET (GPIO 8) are connected
+    SHORT: CS (GPIO 6) and BUSY (GPIO 9) are connected
+    SHORT: CS (GPIO 6) and SCK (GPIO 10) are connected
+    SHORT: CS (GPIO 6) and MOSI (GPIO 11) are connected
+    SHORT: CS (GPIO 6) and ENABLE (GPIO 12) are connected
+    SHORT: DC (GPIO 7) and CS (GPIO 6) are connected
+    SHORT: DC (GPIO 7) and RESET (GPIO 8) are connected
+    SHORT: DC (GPIO 7) and BUSY (GPIO 9) are connected
+    SHORT: DC (GPIO 7) and SCK (GPIO 10) are connected
+    SHORT: DC (GPIO 7) and MOSI (GPIO 11) are connected
+    SHORT: DC (GPIO 7) and ENABLE (GPIO 12) are connected
+    SHORT: RESET (GPIO 8) and CS (GPIO 6) are connected
+    SHORT: RESET (GPIO 8) and SCK (GPIO 10) are connected
+    SHORT: RESET (GPIO 8) and MOSI (GPIO 11) are connected
+    SHORT: RESET (GPIO 8) and ENABLE (GPIO 12) are connected
+    SHORT: BUSY (GPIO 9) and CS (GPIO 6) are connected
+    SHORT: BUSY (GPIO 9) and SCK (GPIO 10) are connected
+    SHORT: BUSY (GPIO 9) and MOSI (GPIO 11) are connected
+    SHORT: BUSY (GPIO 9) and ENABLE (GPIO 12) are connected
+    SHORT: SCK (GPIO 10) and CS (GPIO 6) are connected
+    SHORT: SCK (GPIO 10) and MOSI (GPIO 11) are connected
+    SHORT: SCK (GPIO 10) and ENABLE (GPIO 12) are connected
+    SHORT: MOSI (GPIO 11) and CS (GPIO 6) are connected
+    SHORT: MOSI (GPIO 11) and ENABLE (GPIO 12) are connected
+    SHORT: ENABLE (GPIO 12) and CS (GPIO 6) are connected
+    => 33 fault(s) above. Fix those before anything else.
+    Pins restored to their normal configuration.
+
+
 # Pauses
 With the wifi chip:
 

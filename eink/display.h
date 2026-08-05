@@ -17,6 +17,7 @@
 class Display {
     struct Void {};
     picoro::Broadcaster<Void> broadcaster;
+    picoro::Broadcaster<Void> panel_idle_broadcaster;
 
     class UpdateAwaitable {
         Display& display;
@@ -24,6 +25,17 @@ class Display {
 
     public:
         explicit UpdateAwaitable(Display& display);
+        bool await_ready();
+        void await_suspend(std::coroutine_handle<> continuation);
+        void await_resume();
+    };
+
+    class PanelIdleAwaitable {
+        Display& display;
+        picoro::NextAwaitable<Void> inner;
+
+    public:
+        explicit PanelIdleAwaitable(Display& display);
         bool await_ready();
         void await_suspend(std::coroutine_handle<> continuation);
         void await_resume();
@@ -59,6 +71,35 @@ public:
     void notifyOfUpdate();
     UpdateAwaitable waitForUpdate();
 
+    // True while `display_server` is driving the panel. Every panel operation
+    // ends by putting the panel into deep sleep, so when this is false the
+    // panel is already asleep and it is safe to reset the microcontroller.
+    bool panelBusy() const;
+
+    // Suspends until the panel is idle, resuming immediately if it already is.
+    //
+    // CAUTION: the waiter is resumed from ~PanelGuard, which runs as the
+    // `withPanel` coroutine completes -- so the continuation runs nested
+    // inside `display_server`'s own resumption, not on a fresh stack. A waiter
+    // that suspends promptly (as `enter_bootsel` does, on a sleep) unwinds
+    // back out harmlessly. One that instead does real work -- above all one
+    // that touches the panel -- would be re-entering the display server while
+    // it is still finishing an operation.
+    PanelIdleAwaitable waitForPanelIdle();
+
+    // Marks the panel busy for as long as it exists, and on destruction wakes
+    // anything waiting in `waitForPanelIdle`. `display_server` wraps each
+    // panel operation in one of these.
+    class PanelGuard {
+        Display& display;
+
+    public:
+        explicit PanelGuard(Display& display);
+        ~PanelGuard();
+        PanelGuard(const PanelGuard&) = delete;
+        PanelGuard& operator=(const PanelGuard&) = delete;
+    };
+
     Display();
 
 private:
@@ -66,6 +107,7 @@ private:
     unsigned custom_message_id;
     unsigned full_refresh_id;
     bool dirty;
+    bool panel_busy;
 };
 
 picoro::Coroutine<void> display_server(

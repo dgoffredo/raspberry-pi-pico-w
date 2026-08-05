@@ -19,13 +19,15 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 constexpr int kPartialsPerFull = 20;
 
 template <typename T>
-picoro::Coroutine<T> withLED(picoro::Coroutine<T> inner)
+picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
     // TODO
     /*struct Guard {
         Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1); }
         ~Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0); }
     } guard;*/
+
+    Display::PanelGuard guard(display);
 
     co_return co_await inner;
 }
@@ -101,6 +103,7 @@ Display::Display() {
     custom_message_id = 0;
     full_refresh_id = 0;
     dirty = false;
+    panel_busy = false;
 }
 
 void Display::setCustomMessage(CustomMessage message) {
@@ -153,6 +156,38 @@ Display::UpdateAwaitable Display::waitForUpdate() {
     return UpdateAwaitable(*this);
 }
 
+bool Display::panelBusy() const {
+    return panel_busy;
+}
+
+Display::PanelIdleAwaitable::PanelIdleAwaitable(Display& display)
+: display(display), inner(display.panel_idle_broadcaster.next()) {}
+
+bool Display::PanelIdleAwaitable::await_ready() {
+    return !display.panel_busy;
+}
+
+void Display::PanelIdleAwaitable::await_suspend(std::coroutine_handle<> continuation) {
+    inner.await_suspend(continuation);
+}
+
+void Display::PanelIdleAwaitable::await_resume() {}
+
+Display::PanelIdleAwaitable Display::waitForPanelIdle() {
+    return PanelIdleAwaitable(*this);
+}
+
+Display::PanelGuard::PanelGuard(Display& display) : display(display) {
+    display.panel_busy = true;
+}
+
+Display::PanelGuard::~PanelGuard() {
+    // Clear the flag before publishing, so a waiter resumed from here sees an
+    // idle panel rather than the one it was waiting on.
+    display.panel_busy = false;
+    display.panel_idle_broadcaster.publish(Void{});
+}
+
 picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
   const FontInfo* font_info = nullptr;
   SFT_Font* font = nullptr;
@@ -166,7 +201,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
   unsigned custom_message_id = 0;
   unsigned full_refresh_id = 0;
 
-  co_await withLED(eink.begin(adafruit::THINKINK_MONO));
+  co_await withPanel(display, eink.begin(adafruit::THINKINK_MONO));
 
   for (;; co_await display.waitForUpdate()) {
     const FontInfo* const wanted = display.font ? display.font : fonts;
@@ -198,11 +233,11 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       if (custom_changed || font_changed || refresh_requested) {
         const Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
         if (refresh == Display::Refresh::full) {
-          co_await withLED(eink.display(true));
+          co_await withPanel(display, eink.display(true));
           eink.snapshotDisplayed();
           partials_since_full = 0;
         } else {
-          co_await withLED(eink.displayPartial(true));
+          co_await withPanel(display, eink.displayPartial(true));
           ++partials_since_full;
         }
         full_redraw_pending = true;
@@ -229,12 +264,12 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
       if (font_changed || full_redraw_pending ||
           partials_since_full >= kPartialsPerFull) {
-        co_await withLED(eink.display(true));
+        co_await withPanel(display, eink.display(true));
         eink.snapshotDisplayed();
         partials_since_full = 0;
         full_redraw_pending = false;
       } else {
-        co_await withLED(eink.displayPartial(true));
+        co_await withPanel(display, eink.displayPartial(true));
         ++partials_since_full;
       }
     }

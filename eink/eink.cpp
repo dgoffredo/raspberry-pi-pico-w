@@ -1,3 +1,4 @@
+#include <banner.h>
 #include <button.h>
 #include <display.h>
 #include <ds3231.h>
@@ -19,6 +20,7 @@
 #include <hardware/i2c.h>
 
 #include <pico/async_context_poll.h>
+#include <pico/bootrom.h>
 #include <pico/cyw43_arch.h>
 // #include <pico/status_led.h>
 #include <pico/stdlib.h>
@@ -97,6 +99,49 @@ picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
   display.font = fonts + start;
   display.clearCustomMessage();
   display.notifyOfUpdate();
+}
+
+// How long to give the display server to finish before rebooting regardless.
+// A full refresh takes a few seconds; this is comfortably longer.
+constexpr auto bootsel_deadline = std::chrono::seconds(10);
+
+// Say goodbye and reboot into the bootloader's USB mass storage mode. Never
+// returns.
+picoro::Coroutine<void> reboot_to_bootsel(async_context_t* ctx, picoline::Console& console,
+                                          const char* reason) {
+  console.printf("%s; entering BOOTSEL\n", reason);
+
+  // Let the message reach the host before USB goes away.
+  stdio_flush();
+  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(100));
+
+  // A zero activity-LED mask keeps us off the RP2350 A2 errata workaround, and
+  // the board's LED is on the CYW43 anyway, not on a GPIO.
+  reset_usb_boot(0, 0);
+}
+
+// Wait for the display server to finish whatever it is doing, then reboot.
+// Every panel operation ends by putting the panel into deep sleep, so once the
+// server is idle the panel is already asleep -- there is nothing for us to send
+// it, and no way to send it anything anyway without racing the server for the
+// SPI bus.
+picoro::Coroutine<void> enter_bootsel(async_context_t* ctx, picoline::Console& console,
+                                      Display& display) {
+  co_await display.waitForPanelIdle();
+  co_await reboot_to_bootsel(ctx, console, "display is idle");
+}
+
+// Backstop for `enter_bootsel`. `SSD1680::busy_wait()` waits on a BUSY falling
+// edge with no timeout, so a panel that never releases BUSY leaves the display
+// server -- and anything waiting for it to go idle -- stuck forever. That is
+// exactly when BOOTSEL is most wanted, so reboot on a deadline no matter what.
+//
+// The two coroutines need no coordination: `reset_usb_boot` never returns, so
+// whichever arrives first simply ends the program, and the loser is a suspended
+// frame nobody will resume.
+picoro::Coroutine<void> bootsel_watchdog(async_context_t* ctx, picoline::Console& console) {
+  co_await picoro::sleep_for(ctx, bootsel_deadline);
+  co_await reboot_to_bootsel(ctx, console, "display never went idle");
 }
 
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
@@ -197,7 +242,12 @@ void print_help(picoline::Console& console) {
     "font demo              render each font's name in that font on the eink display\n"
     "show font\n"
     "show fonts             list the supported fonts by number\n"
-    "set font <number>      set the current font by number\n");
+    "set font <number>      set the current font by number\n"
+    "display banner         show \"Plug me in!\" alone on the screen\n"
+    "display blank          blank the screen to white\n"
+    "display default        resume showing the sensor and clock readout\n"
+    "bootsel\n"
+    "bootselect             reboot into BOOTSEL mode for flashing\n");
 }
 
 void print_settings(picoline::Console& console, SettingsStore& store, Timezone& timezone,
@@ -277,6 +327,18 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     for (unsigned bucket = 0; bucket < std::size(picoro::counts); ++bucket, upper_bound *= 2.5) {
       console.printf("%f %lld\n", upper_bound, picoro::counts[bucket]);
     }
+  } else if (line == "display banner") {
+    display.setCustomMessage(banner_message);
+    display.notifyOfUpdate();
+  } else if (line == "display blank") {
+    display.setCustomMessage(blank_message);
+    display.notifyOfUpdate();
+  } else if (line == "display default") {
+    display.clearCustomMessage();
+    display.notifyOfUpdate();
+  } else if (line == "bootsel" || line == "bootselect") {
+    enter_bootsel(ctx, console, display).detach();
+    bootsel_watchdog(ctx, console).detach();
   } else if (line == "font demo") {
     font_demo(ctx, display).detach();
   } else if (line == "show font" || line == "show fonts") {

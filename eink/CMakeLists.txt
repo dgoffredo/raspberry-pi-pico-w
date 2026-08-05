@@ -21,7 +21,7 @@ add_compile_options(-Wall -Werror -Wno-psabi)
 
 include(cmake/AddFont.cmake)
 
-set(FONT_TEXT " 0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+set(FONT_TEXT " !0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 add_font(font_comic_sans_bold
         OUTPUT fonts/comic-sans-bold.inc
@@ -65,10 +65,15 @@ add_library(acetimec STATIC
 target_include_directories(acetimec SYSTEM PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
 
-add_executable(eink eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(eink.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
+set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
+        PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
+
+# add_executable(eink troubleshoot.cpp)
+
+set_source_files_properties(troubleshoot.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # Make our lwipopts.h visible to lwIP, which includes it.
@@ -126,6 +131,7 @@ target_link_libraries(eink
         hardware_flash
         hardware_gpio
         hardware_i2c
+        hardware_spi
         pico_flash
         )
 
