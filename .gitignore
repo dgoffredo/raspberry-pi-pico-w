@@ -11,3 +11,7 @@ screenlog.*
 secrets.h
 # some clangd shit
 .cache/
+.scratch/
+.vscode/
+
+

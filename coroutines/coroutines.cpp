@@ -346,8 +346,9 @@ picoro::Coroutine<void> wifi_connect(async_context_t *ctx, const char *SSID, con
         ~LEDGuard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, false); }
     } led_guard;
 
-    std::printf("ctx = %p\n", ctx);
-    std::printf("cyw43 context = %p\n", cyw43_arch_async_context());
+    std::printf("ctx = %p\n", static_cast<void*>(ctx));
+    std::printf("cyw43 context = %p\n",
+                static_cast<void*>(cyw43_arch_async_context()));
     picoro::debug("About to put wifi chip into station mode.\n");
     cyw43_arch_enable_sta_mode();
     picoro::debug("Finished putting wifi chip into station mode.\n");

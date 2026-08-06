@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
 
 set(PICO_BOARD "pico_w" CACHE STRING "The particular Raspberry Pi Pico board")
-set(PICO_SDK_PATH "./pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
+set(PICO_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
 
 include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
 

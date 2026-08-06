@@ -5,6 +5,7 @@
 
 Button button {
   .worker = {
+    .next = nullptr, // private to the async_context's linked list
     .do_work = &Button::do_work,
     .work_pending = false,
     .user_data = nullptr, // will cast instead
@@ -16,7 +17,8 @@ Button button {
   .previous = nil_time,
   .next_write = 0,
   .next_read = 0,
-  .state = Button::up
+  .state = Button::up,
+  .on_press = {} // installed in `main()`
 };
 
 void Button::do_work(async_context_t*, async_when_pending_worker_t* worker) {

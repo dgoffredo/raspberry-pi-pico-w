@@ -22,7 +22,9 @@ static void button_worker_func(async_context_t*, async_when_pending_worker_t *wo
 static What what;
 
 static async_when_pending_worker_t button_worker = {
+  .next = nullptr, // private to the async_context's linked list
   .do_work = button_worker_func,
+  .work_pending = false,
   .user_data = &what
 };
 

@@ -158,7 +158,7 @@ void on_err(void *arg, err_t err) {
     delete static_cast<Client*>(arg);
 }
 
-err_t on_accept(void *arg, tcp_pcb *client_pcb, err_t err) {
+err_t on_accept(void*, tcp_pcb *client_pcb, err_t err) {
     if (err || client_pcb == NULL) {
         debug("failed to accept a connection: %s\n", describe(err));
         return ERR_VAL; // Is this the appropriate return value?

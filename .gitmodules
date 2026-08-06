@@ -46,3 +46,30 @@
 [submodule "eink/acetimec"]
 	path = eink/acetimec
 	url = git@github.com:bxparks/acetimec.git
+[submodule "access-point/pico-sdk"]
+	path = access-point/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "blink/pico-sdk"]
+	path = blink/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "co2/pico-sdk"]
+	path = co2/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "co2-seven-segment/pico-sdk"]
+	path = co2-seven-segment/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "dht22/pico-sdk"]
+	path = dht22/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "pico2w-blink/pico-sdk"]
+	path = pico2w-blink/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "pico2w-server/pico-sdk"]
+	path = pico2w-server/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "server/pico-sdk"]
+	path = server/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
+[submodule "seven-segment/pico-sdk"]
+	path = seven-segment/pico-sdk
+	url = git@github.com:raspberrypi/pico-sdk.git
