@@ -45,6 +45,7 @@ void gather_settings(const Timezone& timezone, const Display& display, Settings*
   std::memset(settings, 0, sizeof *settings);
   settings->temperature_unit =
       display.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F';
+  settings->upside_down = display.upside_down;
   std::snprintf(settings->font, sizeof settings->font, "%s",
                 (display.font ? display.font : fonts)->name);
   std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
@@ -56,6 +57,8 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
   } else if (settings.temperature_unit == 'F') {
     display.temperature.unit = Display::Temperature::Unit::Fahrenheit;
   }
+
+  display.upside_down = settings.upside_down;
 
   if (settings.font[0]) {
     for (const FontInfo& font : fonts) {
@@ -243,6 +246,8 @@ void print_help(picoline::Console& console) {
     "show font\n"
     "show fonts             list the supported fonts by number\n"
     "set font <number>      set the current font by number\n"
+    "show rotation\n"
+    "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
@@ -257,6 +262,7 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
   console.printf("font          %s\n", settings.font);
   console.printf("time zone     %s\n", settings.time_zone);
   console.printf("unit          %c\n", settings.temperature_unit);
+  console.printf("rotation      %d\n", settings.upside_down ? 180 : 0);
   if (store.slot() < 0) {
     console.printf("stored in     nothing stored yet\n");
   } else {
@@ -290,6 +296,7 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_datetime = "set datetime ";
   constexpr std::string_view set_timezone = "set timezone ";
   constexpr std::string_view set_font = "set font ";
+  constexpr std::string_view set_rotation = "set rotation ";
 
   if (line == "help" || line == "?") {
     print_help(console);
@@ -359,6 +366,22 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       return;
     }
     display.font = fonts + i;
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show rotation") {
+    console.printf("%d\n", display.upside_down ? 180 : 0);
+  } else if (line.starts_with(set_rotation)) {
+    const auto suffix = line.substr(set_rotation.size());
+    if (suffix == "0") {
+      display.upside_down = false;
+    } else if (suffix == "180") {
+      display.upside_down = true;
+    } else {
+      // 90 and 270 would swap the panel's width and height, which the readout
+      // layout is not written for.
+      console.printf("expected a rotation of 0 or 180 degrees\n");
+      return;
+    }
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
   } else {

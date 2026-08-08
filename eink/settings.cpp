@@ -20,7 +20,9 @@ struct alignas(FLASH_PAGE_SIZE) Record {
   std::array<char, 4> magic;
   std::uint16_t version;
   char temperature_unit;
-  char padding[1];
+  // Was padding, which `encode` has always zeroed, so a record written before
+  // this field existed reads back as right-side up. No version bump needed.
+  char upside_down;
   char font[64];
   char time_zone[64];
   char wifi_ssid[32];
@@ -57,6 +59,7 @@ void encode(const Settings& settings, Record* record) {
   record->magic = magic_value;
   record->version = current_version;
   record->temperature_unit = settings.temperature_unit;
+  record->upside_down = settings.upside_down;
   std::memcpy(record->font, settings.font, sizeof record->font);
   std::memcpy(record->time_zone, settings.time_zone, sizeof record->time_zone);
   std::memcpy(record->wifi_ssid, settings.wifi_ssid, sizeof record->wifi_ssid);
@@ -67,6 +70,7 @@ void encode(const Settings& settings, Record* record) {
 void decode(const Record& record, Settings* settings) {
   std::memset(settings, 0, sizeof *settings);
   settings->temperature_unit = record.temperature_unit;
+  settings->upside_down = record.upside_down;
   std::memcpy(settings->font, record.font, sizeof settings->font);
   std::memcpy(settings->time_zone, record.time_zone, sizeof settings->time_zone);
   std::memcpy(settings->wifi_ssid, record.wifi_ssid, sizeof settings->wifi_ssid);

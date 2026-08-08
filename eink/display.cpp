@@ -100,6 +100,7 @@ Display::Display() {
     temperature.unit = Temperature::Unit::Fahrenheit;
     humidity_percent = 48;
     font = nullptr;
+    upside_down = false;
     custom_message_id = 0;
     full_refresh_id = 0;
     dirty = false;
@@ -200,10 +201,23 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
   int partials_since_full = 0;
   unsigned custom_message_id = 0;
   unsigned full_refresh_id = 0;
+  // `begin` leaves the panel at rotation 0, so start out agreeing with it.
+  bool upside_down = false;
 
   co_await withPanel(display, eink.begin(adafruit::THINKINK_MONO));
 
   for (;; co_await display.waitForUpdate()) {
+    // Flipping moves every pixel, so the next update has to be a full refresh
+    // rather than a partial one -- a partial over an inverted image ghosts the
+    // old picture badly.
+    bool rotation_changed = false;
+    if (upside_down != display.upside_down) {
+      upside_down = display.upside_down;
+      eink.setRotation(upside_down ? 2 : 0);
+      rotation_changed = true;
+      full_redraw_pending = true;
+    }
+
     const FontInfo* const wanted = display.font ? display.font : fonts;
     bool font_changed = false;
     if (wanted != font_info) {
@@ -230,8 +244,11 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     }
 
     if (display.customMessage()) {
-      if (custom_changed || font_changed || refresh_requested) {
-        const Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
+      if (custom_changed || font_changed || refresh_requested || rotation_changed) {
+        Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
+        if (rotation_changed) {
+          refresh = Display::Refresh::full;
+        }
         if (refresh == Display::Refresh::full) {
           co_await withPanel(display, eink.display(true));
           eink.snapshotDisplayed();

@@ -56,6 +56,10 @@ public:
     } temperature;
     std::uint8_t humidity_percent;
     const FontInfo* font;
+    // Turn the picture 180 degrees, for reading the box upside down. The panel
+    // has no orientation of its own; this is GFX rotation 2, applied in
+    // `EPD::drawPixel` as it maps a pixel into the frame buffer.
+    bool upside_down;
     enum class Refresh { partial, full };
     using CustomMessage =
         std::function<Refresh(adafruit::GFX& eink, const FontInfo& font_info, SFT_Font* font)>;

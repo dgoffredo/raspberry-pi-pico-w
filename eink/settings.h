@@ -14,6 +14,7 @@ struct Settings {
   char wifi_ssid[32];
   char wifi_password[64];
   char temperature_unit;
+  bool upside_down;
 };
 
 class SettingsStore {
