@@ -21,11 +21,23 @@ constexpr std::chrono::seconds font_preview_linger{3};
 
 // The modal is a fixed size, so that its border lands in the same place for
 // every font instead of shrink-wrapping the name and stranding the previous
-// border on the screen. At the scale below the widest name is "Ubuntu Bold" at
-// 208x37 px, leaving about 20 px of padding on the long side. Measure again if
-// you add a font with a longer name.
-constexpr int modal_width = 248;
-constexpr int modal_height = 72;
+// border on the screen.
+//
+// It therefore has to fit the widest name at its own size, measured as the ink
+// each name actually lays down at the scale below:
+//
+//     Comic Sans   size 46   248 x 39
+//     Lato Light   size 50   211 x 48   <- tallest
+//     Noto Serif   size 48   232 x 39
+//     Purisa       size 42   128 x 40
+//     Ubuntu Bold  size 48   277 x 40   <- widest
+//
+// So 277 x 48 of ink, plus about 20 px of padding on every side. Re-measure
+// after changing any name, any `size` in fonts.h, or `modal_font_scale`: the
+// numbers above are for a 400x300 panel and were already stale once, from back
+// when the sizes suited the 2.66" one.
+constexpr int modal_width = 320;
+constexpr int modal_height = 88;
 
 constexpr double modal_font_scale = 1.0;
 

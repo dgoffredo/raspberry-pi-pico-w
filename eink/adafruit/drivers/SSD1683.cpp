@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace adafruit {
 
@@ -37,6 +38,10 @@ SSD1683::SSD1683(int width, int height, async_context_t* ctx,
                  const EPD::Pins& pins)
     : EPD(width, height, ctx, pins) {
   _init();
+}
+
+SSD1683::~SSD1683() {
+  std::free(_prev_buffer);
 }
 
 uint16_t SSD1683::sourceBytes() const {
@@ -156,6 +161,147 @@ picoro::Coroutine<void> SSD1683::powerDown() {
   // and deep sleep is as far down as they go.
   if (haveEnablePin()) {
     gpio_put(unsigned(_enable_pin), 0);
+  }
+}
+
+/**************************************************************************/
+/*!
+    @brief record the current framebuffer as the differential-update baseline
+*/
+/**************************************************************************/
+void SSD1683::snapshotDisplayed() {
+  if (_prev_buffer == nullptr) {
+    _prev_buffer = (uint8_t*)std::malloc(buffer1_size);
+  }
+  if (_prev_buffer != nullptr) {
+    std::memcpy(_prev_buffer, buffer1, buffer1_size);
+  }
+}
+
+/**************************************************************************/
+/*!
+    @brief render the partial waveform into command 0x32's 227 bytes
+
+    The black/white layout (datasheet Figure 6-7) is five 42-byte LUT blocks --
+    LUTC, LUTWW, LUTBW, LUTWB, LUTBB -- each holding six groups of seven bytes:
+
+        +0  RP[n]              repeat count for the group
+        +1  VS[nA]<<6 | TP[nA] phase A: source level and length in frames
+        +2  VS[nB]<<6 | TP[nB]
+        +3  VS[nC]<<6 | TP[nC]
+        +4  VS[nD]<<6 | TP[nD]
+        +5  SR[nAB]            state repeat for phases A and B
+        +6  SR[nCD]
+
+    followed by padding, the frame rate at 224, and gate-scan flags at 225-226.
+
+    Every LUT shares one timing skeleton and differs only in its VS levels --
+    that is how the vendor's own grayscale waveform for this panel is built,
+    and the phases have to line up across LUTs for the frame counter to mean
+    the same thing everywhere. VS 00 holds the source at VSS, which against
+    VCOM at DC is no net field: that is how a pixel is told to stay put.
+*/
+/**************************************************************************/
+void SSD1683::buildPartialLUT(uint8_t lut[227]) const {
+  // Source levels are the datasheet's Table 6-6: 0 is VSS (with VCOM at DC, no
+  // net drive), 1 is VSH1, 2 is VSL. Decoding the panel's own grayscale LUT
+  // shows VSH1 pushes this glass toward black and VSL toward white.
+  enum { LUTC, LUTWW, LUTBW, LUTWB, LUTBB, kNumLUTs };
+
+  const PartialWaveform& w = partial_waveform;
+
+  std::memset(lut, 0, 227);
+
+  // Phase A drives, phase B settles, phases C and D are skipped (TP = 0).
+  const uint8_t drive = w.drive_frames & 0x3F;
+  const uint8_t settle = w.settle_frames & 0x3F;
+
+  const uint8_t level[kNumLUTs] = {
+      uint8_t(w.level_c & 0x3), uint8_t(w.level_ww & 0x3), uint8_t(w.level_bw & 0x3),
+      uint8_t(w.level_wb & 0x3), uint8_t(w.level_bb & 0x3),
+  };
+
+  for (int i = 0; i < kNumLUTs; ++i) {
+    uint8_t* const group = lut + i * 42; // group 0 of this LUT
+    group[0] = w.repeat; // RP[0]
+    group[1] = uint8_t(level[i] << 6 | drive); // phase A
+    group[2] = uint8_t(settle); // phase B: source at VSS while the pixel settles
+    group[5] = 1; // SR[0AB]
+    group[6] = 1; // SR[0CD]
+    // Groups 1 through 5 stay zeroed, so RP = 0 skips them.
+  }
+
+  lut[224] = w.frame_rate;
+  // 225 and 226 (XON) stay zero: normal gate scan, no all-gates-on phases.
+}
+
+/**************************************************************************/
+/*!
+    @brief flash-free differential update of the mono framebuffer
+
+    Assumes _prev_buffer holds the image currently on the glass. Loads the old
+    image into the "red" bank (0x26) and the new one into the black/white bank
+    (0x24), and lets the per-pixel waveform selection do the rest. Falls back
+    to a full refresh when there is no baseline to diff against.
+*/
+/**************************************************************************/
+picoro::Coroutine<void> SSD1683::displayPartial(bool sleep) {
+  if (_prev_buffer == nullptr) {
+    // Nothing to diff against; lay down a baseline the honest way.
+    co_await display(sleep);
+    snapshotDisplayed();
+    co_return;
+  }
+
+  co_await powerUp();
+
+  uint8_t buf[3];
+
+  // Both banks have to reach the waveform selector. The mono init code that
+  // powerUp() just replayed sets 0x40 here, which bypasses one of them.
+  buf[0] = partial_waveform.ram_option;
+  buf[1] = 0x00;
+  EPD_command(SSD1683_DISP_CTRL1, buf, 2);
+
+  // A hand-built differential waveform, and the rails it swings between. Only
+  // when asked for: by default `update_val` tells the panel to load its own,
+  // and writing these would just be overridden by that load anyway. The
+  // datasheet is explicit that whichever came last wins.
+  if (!partial_waveform.use_otp_waveform) {
+    uint8_t lut[227];
+    buildPartialLUT(lut);
+    EPD_command(SSD1683_WRITE_LUT, lut, sizeof lut);
+
+    buf[0] = partial_waveform.end_option;
+    EPD_command(SSD1683_END_OPTION, buf, 1);
+    buf[0] = partial_waveform.gate_voltage;
+    EPD_command(SSD1683_GATE_VOLTAGE, buf, 1);
+    EPD_command(SSD1683_SOURCE_VOLTAGE, partial_waveform.source_voltage, 3);
+    buf[0] = partial_waveform.vcom;
+    EPD_command(SSD1683_WRITE_VCOM, buf, 1);
+  }
+
+  // A border that stays put; the full-refresh border strobes.
+  buf[0] = partial_waveform.border;
+  EPD_command(SSD1683_WRITE_BORDER, buf, 1);
+
+  // Old image to 0x26, new image to 0x24. The address counter is reset before
+  // each stream, since writing a bank leaves it at the end of the frame.
+  setRAMAddress(0, 0);
+  writeRAMFramebufferToEPD(_prev_buffer, buffer1_size, 1, partial_waveform.invert_old);
+  setRAMAddress(0, 0);
+  writeRAMFramebufferToEPD(buffer1, buffer1_size, 0);
+
+  buf[0] = partial_waveform.update_val;
+  EPD_command(SSD1683_DISP_CTRL2, buf, 1);
+  EPD_command(SSD1683_MASTER_ACTIVATE);
+  co_await busy_wait();
+
+  // What was the new image is now the baseline.
+  snapshotDisplayed();
+
+  if (sleep) {
+    co_await powerDown();
   }
 }
 

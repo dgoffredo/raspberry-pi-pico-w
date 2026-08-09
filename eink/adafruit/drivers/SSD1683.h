@@ -59,6 +59,92 @@ namespace adafruit {
 // Init sequence used when a panel does not supply its own.
 extern const uint8_t ssd1683_default_init_code[];
 
+// Tuning knobs for the differential ("partial") mono update, kept out of the
+// class so a console command can poke them without reaching for the panel
+// object. There is one panel per program, and every one of these is here
+// because it wants trying on real hardware rather than reasoning about.
+//
+// The waveform this describes is deliberately the simplest thing that can
+// work: one group, one driving phase, one settling phase. Pixels whose old and
+// new values agree are not driven at all, which is what keeps a partial from
+// disturbing -- or ghosting -- the rest of the picture.
+struct PartialWaveform {
+  // Length of the driving phase, in frames. The panel's waveforms run at the
+  // rate `frame_rate` selects, so at the 50 Hz default each frame is 20 ms.
+  // Too few frames and changed pixels come out grey; too many and they bloom.
+  uint8_t drive_frames = 16;
+
+  // A quiet phase after the drive, source at VSS. Lets the pixels settle
+  // before the panel powers down.
+  uint8_t settle_frames = 4;
+
+  // Repeat count for the whole group. 1 is a single pass.
+  uint8_t repeat = 1;
+
+  // LUT byte 224. 0x02 = 50 Hz; see the datasheet's Table 6-7.
+  uint8_t frame_rate = 0x02;
+
+  // Border (VBD) waveform, 0x3C, during the partial. 0x80 (VBD follows VCOM)
+  // is what stopped the 2.66" panel strobing its edge.
+  uint8_t border = 0x80;
+
+  // Display Update Control 1 (0x21). Must be 0x00 here: the panels' mono init
+  // sets 0x40, which bypasses the second RAM bank as zeroes -- fine for a full
+  // refresh that only cares about one bank, fatal for a differential update
+  // that needs the driver to compare both.
+  uint8_t ram_option = 0x00;
+
+  // The analog rails the waveform swings between: end-of-update option (0x3F),
+  // gate (0x03), source VSH1/VSH2/VSL (0x04), and VCOM (0x2C). Defaults are
+  // the panel's own grayscale values, which are known to suit this glass.
+  // EOPT 0x22 discharges the pixels at the end; 0x07 leaves them floating.
+  uint8_t end_option = 0x22;
+  uint8_t gate_voltage = 0x17;
+  uint8_t source_voltage[3] = {0x41, 0xA8, 0x32};
+  uint8_t vcom = 0x30;
+
+  // Use the panel's own waveform instead of the one built below.
+  //
+  // The OTP holds a differential black/white waveform, temperature-compensated
+  // by the panel's own sensor, and `update_val` below can ask for it by name.
+  // It is better than anything derived by hand from the datasheet, so it is
+  // the default; the builder stays for when ghosting wants attacking directly.
+  bool use_otp_waveform = true;
+
+  // Display Update Control 2 (0x22) for the partial, as a list of stages.
+  //
+  // 0xFC is load-temperature + load-LUT + black/white mode + DISPLAY, leaving
+  // the clock and analog powered afterwards. Loading the LUT is what fetches
+  // the OTP waveform, so this and `use_otp_waveform` go together.
+  //
+  // 0xCF is the same minus the load bits and plus the power-down ones: it
+  // displays with whatever waveform is already resident, which is what a
+  // hand-built LUT needs. Pair it with `use_otp_waveform` off.
+  uint8_t update_val = 0xFC;
+
+  // What each of the five waveforms does, as a source level: 0 holds the pixel
+  // (source at VSS), 1 drives it toward black (VSH1), 2 toward white (VSL), 3
+  // is VSH2. These are knobs rather than constants because which (old, new)
+  // bit pair selects which block is a convention the datasheet asserts and the
+  // glass gets a vote on -- forcing one block at a time is how you find out
+  // empirically which pixels are actually selecting it.
+  //
+  // The sane configuration is hold/hold for the unchanged pairs and a drive
+  // each way for the changed ones.
+  uint8_t level_c = 0; // VCOM reference; leave at 0
+  uint8_t level_ww = 0; // was white, still white -> hold
+  uint8_t level_bw = 2; // was black, now white -> drive white
+  uint8_t level_wb = 1; // was white, now black -> drive black
+  uint8_t level_bb = 0; // was black, still black -> hold
+
+  // Write the old image into its bank inverted. The black/white bank spells
+  // white as 1; the second bank's native meaning is "red", so its sense in
+  // differential mode is the obvious thing to have backwards.
+  bool invert_old = false;
+};
+
+inline PartialWaveform partial_waveform;
+
 /**************************************************************************/
 /*!
     @brief  Class for interfacing with SSD1683 EPD drivers
@@ -67,11 +153,38 @@ extern const uint8_t ssd1683_default_init_code[];
 class SSD1683 : public EPD {
  public:
   SSD1683(int width, int height, async_context_t* ctx, const EPD::Pins& pins);
+  ~SSD1683();
 
   picoro::Coroutine<void> begin();
   picoro::Coroutine<void> powerUp();
   picoro::Coroutine<void> update();
   picoro::Coroutine<void> powerDown();
+
+  // --- Partial (differential) update ------------------------------------
+  // Flash-free update of the mono framebuffer. The driver holds two RAM banks
+  // -- 0x24 for the new image, 0x26 for the old -- and in black/white mode it
+  // picks one of five waveforms per pixel from the pair of bits it finds
+  // there: LUTWW, LUTBW, LUTWB, LUTBB, plus LUTC for VCOM. Load a waveform
+  // that leaves WW and BB unmoved and only the pixels that actually changed
+  // get driven.
+  //
+  // Usage: a normal display() to lay down a clean baseline, snapshotDisplayed()
+  // to record it, then redraw the framebuffer and call displayPartial() for
+  // each change. displayPartial() maintains the baseline thereafter.
+  //
+  // Mono only; grayscale-4 already spends all four waveforms on tone levels.
+  picoro::Coroutine<void> displayPartial(bool sleep = false);
+
+  // Record the current framebuffer as "what is on the glass" -- the baseline
+  // the next displayPartial() diffs against. Call once after the baseline
+  // display(); displayPartial() keeps it current from then on.
+  void snapshotDisplayed();
+
+  // Whether a baseline exists. Without one, displayPartial() falls back to a
+  // full refresh.
+  bool haveSnapshot() const {
+    return _prev_buffer != nullptr;
+  }
 
  protected:
   // Argument to Display Update Control 2 (0x22), i.e. which stages Master
@@ -99,6 +212,14 @@ class SSD1683 : public EPD {
   picoro::Coroutine<void> busy_wait();
 
   void _init();
+
+  // Render `partial_waveform` into the 227-byte block that command 0x32 wants,
+  // in the black/white layout of the datasheet's Figure 6-7.
+  void buildPartialLUT(uint8_t lut[227]) const;
+
+  // Copy of the last committed framebuffer: what displayPartial() loads into
+  // the "old" bank. Lazily allocated by snapshotDisplayed().
+  uint8_t* _prev_buffer = nullptr;
 
   // Source lines rounded up to a whole number of bytes. The RAM is addressed
   // in 8-pixel units along this axis, and the frame buffer is laid out with

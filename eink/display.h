@@ -57,7 +57,8 @@ public:
     std::uint8_t humidity_percent;
     const FontInfo* font;
     // Turn the picture 180 degrees, for reading the box upside down. The panel
-    // has no orientation of its own; this is GFX rotation 2, applied in
+    // has no orientation of its own; this is half a turn on top of whatever
+    // rotation puts it the right way up (see `kUprightRotation`), applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
     bool upside_down;
     enum class Refresh { partial, full };

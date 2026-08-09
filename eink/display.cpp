@@ -18,6 +18,16 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 constexpr int kPartialsPerFull = 20;
 
+// The rotation that puts the panel the way up the readout is laid out for.
+//
+// The 4.2" panel's native geometry is portrait -- 300 gate lines by 400 source
+// lines -- so its `begin` turns it a quarter turn to the 400x300 landscape the
+// readout assumes, and everything here is relative to that. Reading the box
+// upside down is another half turn on top. (The 2.66" panel was already
+// landscape natively, which is why this used to be 0.)
+constexpr std::uint8_t kUprightRotation = 1;
+constexpr std::uint8_t kUpsideDownRotation = kUprightRotation + 2;
+
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
@@ -29,7 +39,7 @@ picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
     struct LEDGuard {
         LEDGuard() {
             colored_status_led_set_on_with_color(
-                PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x00, 0x08, 0x10));
+                PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
         }
         ~LEDGuard() { colored_status_led_set_state(false); }
     } led_guard;
@@ -208,7 +218,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
   int partials_since_full = 0;
   unsigned custom_message_id = 0;
   unsigned full_refresh_id = 0;
-  // `begin` leaves the panel at rotation 0, so start out agreeing with it.
+  // `begin` leaves the panel upright, so start out agreeing with it.
   bool upside_down = false;
 
   co_await withPanel(display, eink.begin(adafruit::THINKINK_MONO));
@@ -220,7 +230,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     bool rotation_changed = false;
     if (upside_down != display.upside_down) {
       upside_down = display.upside_down;
-      eink.setRotation(upside_down ? 2 : 0);
+      eink.setRotation(upside_down ? kUpsideDownRotation : kUprightRotation);
       rotation_changed = true;
       full_redraw_pending = true;
     }
@@ -253,16 +263,15 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     if (display.customMessage()) {
       if (custom_changed || font_changed || refresh_requested || rotation_changed) {
         Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
-        (void)refresh; // TODO
         if (rotation_changed) {
           refresh = Display::Refresh::full;
         }
-        if (true/* TODO: refresh == Display::Refresh::full*/) {
+        if (refresh == Display::Refresh::full) {
           co_await withPanel(display, eink.display(true));
-          // TODO eink.snapshotDisplayed();
+          eink.snapshotDisplayed();
           partials_since_full = 0;
         } else {
-          // TODO co_await withPanel(display, eink.displayPartial(true));
+          co_await withPanel(display, eink.displayPartial(true));
           ++partials_since_full;
         }
         full_redraw_pending = true;
@@ -287,13 +296,13 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
       drawReadout(eink, font, *font_info, time, co2_ppm, temperature, humidity_percent);
 
-      if (true /*TODO: font_changed || full_redraw_pending || partials_since_full >= kPartialsPerFull*/) {
+      if (font_changed || full_redraw_pending || partials_since_full >= kPartialsPerFull) {
         co_await withPanel(display, eink.display(true));
-        // TODO: eink.snapshotDisplayed();
+        eink.snapshotDisplayed();
         partials_since_full = 0;
         full_redraw_pending = false;
       } else {
-        // TODO: co_await withPanel(display, eink.displayPartial(true));
+        co_await withPanel(display, eink.displayPartial(true));
         ++partials_since_full;
       }
     }
