@@ -21,31 +21,21 @@ struct Peripherals {
   unsigned font_button_gpio;
 };
 
-// The Adafruit Feather RP2040 ThinkInk drives its 24-pin panel connector
-// directly, so there is no eInk Friend regulator to switch and no enable pin;
-// SPI0 is dedicated to the display. Kept here next to the pins it would
-// replace, for when the 4.2" panel moves onto that board.
-inline constexpr adafruit::EPD::Pins feather_rp2040_thinkink_display = {
-    .spi_index = 0,
-    .sck_gpio = 22,
-    .mosi_gpio = 23,
-    .chip_select_gpio = 19,
-    .data_command_gpio = 18,
-    .reset_gpio = 17,
-    .busy_gpio = 16,
-    .enable_gpio = adafruit::no_pin,
-};
-
 inline constexpr Peripherals peripherals = {
+    // The Feather RP2040 ThinkInk wires the panel to its own 24-pin connector,
+    // and these six GPIOs go nowhere else -- they are not brought out to the
+    // headers -- so this is the only pinout the panel can have. SPI0 is
+    // dedicated to it, and there is no regulator to switch, hence no enable
+    // pin (unlike the eInk Friend breakout, which needs one).
     .display = {
-        .spi_index = 1,
-        .sck_gpio = 10,
-        .mosi_gpio = 11,
-        .chip_select_gpio = 6,
-        .data_command_gpio = 7,
-        .reset_gpio = 8,
-        .busy_gpio = 9,
-        .enable_gpio = 12,
+        .spi_index = 0,
+        .sck_gpio = 22,
+        .mosi_gpio = 23,
+        .chip_select_gpio = 19,
+        .data_command_gpio = 18,
+        .reset_gpio = 17,
+        .busy_gpio = 16,
+        .enable_gpio = adafruit::no_pin,
     },
 
     .sht45_ds3231_scd41_bus = {

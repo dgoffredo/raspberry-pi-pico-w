@@ -24,7 +24,7 @@
 #include <pico/async_context_poll.h>
 #include <pico/bootrom.h>
 // #include <pico/cyw43_arch.h>
-// #include <pico/status_led.h>
+#include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
 
@@ -454,6 +454,7 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
   co_await scd41.stop_periodic_measurement();
 
   {
+    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(10)); // maybe it helps
     std::uint16_t serial0 = 0, serial1 = 0, serial2 = 0;
     if (const int rc = co_await scd41.get_serial_number(&serial0, &serial1, &serial2)) {
       console.printf("scd41: cannot read serial number: error %d\n", rc);
@@ -507,27 +508,40 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
   }
 }
 
+namespace StackSaver {
+
+async_context_poll_t context = {};
+async_context_t *const ctx = &context.core;
+Display display;
+DS3231 realtime_clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
+Timezone timezone;
+SettingsStore store;
+picoline::Console console(
+    {.prompt = "eink> ",
+     .on_command = [](picoline::Console& console, std::string_view line) {
+       handle_command(ctx, console, realtime_clock, store, timezone, display, line);
+     }});
+  // adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
+  adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
+
+} // namespace StackSaver
+
 int main() {
   stdio_init_all();
+  using namespace StackSaver;
 
   init_i2c_bus(peripherals.sht45_ds3231_scd41_bus);
 
-  async_context_poll_t context = {};
+  // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
+  // flashes it while the panel is being driven.
+  if (!status_led_init()) {
+      std::printf("Failed to initialize the status LEDs\n");
+  }
+
   if (!async_context_poll_init_with_defaults(&context)) {
       std::printf("Failed to initialize async_context_poll_t\n");
       return 1;
   }
-  async_context_t *const ctx = &context.core;
-
-  Display display;
-  DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
-  Timezone timezone;
-  SettingsStore store;
-  picoline::Console console(
-      {.prompt = "eink> ",
-       .on_command = [&](picoline::Console& console, std::string_view line) {
-         handle_command(ctx, console, clock, store, timezone, display, line);
-       }});
 
   {
     Settings settings;
@@ -566,12 +580,9 @@ int main() {
   }
   */
 
-  // adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
-  adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
-
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
-    monitor_clock(ctx, console, clock, timezone, display),
+    monitor_clock(ctx, console, realtime_clock, timezone, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
     monitor_font_button(ctx, console, store, timezone, display));

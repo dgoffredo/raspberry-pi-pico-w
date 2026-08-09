@@ -19,4 +19,6 @@ target_link_libraries(adafruit PUBLIC
         pico_stdlib
         pico_time
         hardware_gpio
-        hardware_spi)
+        hardware_spi
+        hardware_sync
+        )

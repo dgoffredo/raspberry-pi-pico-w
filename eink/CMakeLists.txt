@@ -12,21 +12,18 @@ project(eink CXX C ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 23)
 
+# MPU-protect the far end of the stack. Set before pico_sdk_init(), because the
+# SDK's own sources are what read it.
+add_compile_definitions(PICO_USE_STACK_GUARDS=1)
+
 pico_sdk_init()
 
 if(TARGET tinyusb_common_base)
         set_target_properties(tinyusb_common_base PROPERTIES SYSTEM ON)
 endif()
 
-# Adafruit Feather RP2040 ThinkInk has a fancy color LED, and a slightly different internal pin
-# layout than the original Adafruit Feather RP2040.
-target_compile_definitions(eink PRIVATE
-  PICO_DEFAULT_WS2812_PIN=21
-  PICO_DEFAULT_WS2812_POWER_PIN=20
-  )
-
-
-add_compile_options(-Wall -Werror -Wno-psabi)
+# The stack is 4 KB, so any single frame over 1 KB is worth a second look.
+add_compile_options(-Wall -Werror -Wno-psabi -Wframe-larger-than=1024)
 
 include(cmake/AddFont.cmake)
 
@@ -80,6 +77,13 @@ add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp p
 set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
+# Two frames are over the 1 KB line already and known to be fine: `main`, which
+# holds Timezone and friends for the life of the program, and libschrift's
+# rasterizer. Raised, not waived -- 2 KB still catches anything alarming.
+# APPEND, so this doesn't clobber the COMPILE_OPTIONS set just above.
+set_property(SOURCE eink.cpp libschrift/schrift.c
+        APPEND PROPERTY COMPILE_OPTIONS "-Wframe-larger-than=2048")
+
 # add_executable(eink troubleshoot.cpp)
 
 set_source_files_properties(troubleshoot.cpp
@@ -94,6 +98,15 @@ target_include_directories(eink PRIVATE
 # `Timezone`. 0x1000 fills SCRATCH_Y exactly.
 target_compile_definitions(eink PRIVATE
         PICO_STACK_SIZE=0x1000
+
+        # The Adafruit Feather RP2040 ThinkInk has a fancy color LED, and a
+        # slightly different internal pin layout than the original Adafruit
+        # Feather RP2040 whose board header we use: its NeoPixel is on GPIO21
+        # (not GPIO16, which here is EPD_BUSY), behind a power gate on GPIO20
+        # that `pico_status_led` raises in `status_led_init`. The board header
+        # guards both with #ifndef, so these win.
+        PICO_DEFAULT_WS2812_PIN=21
+        PICO_DEFAULT_WS2812_POWER_PIN=20
 
         # We use the CYW43 only for the on-board LED, so the driver does not
         # need lwIP. Undefined, this defaults to 1 and pulls in the TCP/IP

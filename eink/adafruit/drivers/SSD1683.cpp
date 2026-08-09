@@ -1,7 +1,10 @@
 #include <adafruit/drivers/SSD1683.h>
 #include <adafruit/HAL.h>
 
+#include <hardware/sync.h>
+
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 
 namespace adafruit {
@@ -50,7 +53,19 @@ void SSD1683::_init() {
   // display() still streams it into the second RAM bank, where uninitialized
   // heap would paint noise.
   buffer1 = (uint8_t*)std::calloc(buffer1_size, 1);
+  if (buffer1 == nullptr) {
+    std::printf("Error: unable to allocate %d bytes for buffer1.\n", int(buffer1_size));
+    for (;;) {
+      __wfe();
+    }
+  }
   buffer2 = (uint8_t*)std::calloc(buffer2_size, 1);
+  if (buffer2 == nullptr) {
+    std::printf("Error: unable to allocate %d bytes for buffer2.\n", int(buffer2_size));
+    for (;;) {
+      __wfe();
+    }
+  }
 }
 
 /**************************************************************************/

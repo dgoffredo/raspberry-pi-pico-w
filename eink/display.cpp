@@ -1,7 +1,7 @@
 #include <display.h>
 #include <dithered_text.h>
 
-#include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
+#include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
 
 #include <pico/status_led.h>
 
@@ -21,17 +21,25 @@ constexpr int kPartialsPerFull = 20;
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
-    struct Guard {
-        Guard() { TODO_on(); }
-        ~Guard() { TODO_off(); }
-    } guard;
+    // Light the on-board NeoPixel for as long as the panel is being driven.
+    // Dim on purpose: this LED is bright enough to read by, and at full white
+    // it would draw more than the panel does. `main` calls `status_led_init`;
+    // without it these are silent no-ops, so a missing init shows up as a dark
+    // LED rather than as a crash.
+    struct LEDGuard {
+        LEDGuard() {
+            colored_status_led_set_on_with_color(
+                PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x00, 0x08, 0x10));
+        }
+        ~LEDGuard() { colored_status_led_set_state(false); }
+    } led_guard;
 
     Display::PanelGuard guard(display);
 
     co_return co_await inner;
 }
 
-void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
+void drawReadout(adafruit::ThinkInk_420_Grayscale4_MFGN& eink, SFT_Font* font,
                  const FontInfo& font_info, const Display::Time& time, short co2_ppm,
                  const Display::Temperature& temperature,
                  std::uint8_t humidity_percent) {
@@ -279,14 +287,13 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
       drawReadout(eink, font, *font_info, time, co2_ppm, temperature, humidity_percent);
 
-      if (font_changed || full_redraw_pending ||
-          partials_since_full >= kPartialsPerFull) {
+      if (true /*TODO: font_changed || full_redraw_pending || partials_since_full >= kPartialsPerFull*/) {
         co_await withPanel(display, eink.display(true));
-        eink.snapshotDisplayed();
+        // TODO: eink.snapshotDisplayed();
         partials_since_full = 0;
         full_redraw_pending = false;
       } else {
-        co_await withPanel(display, eink.displayPartial(true));
+        // TODO: co_await withPanel(display, eink.displayPartial(true));
         ++partials_since_full;
       }
     }
