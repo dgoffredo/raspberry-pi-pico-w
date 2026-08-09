@@ -30,6 +30,9 @@
 
 namespace adafruit {
 
+// Value for a `Pins` member that this board does not wire up.
+inline constexpr int no_pin = -1;
+
 /**************************************************************************/
 /*!
     @brief available EPD colors
@@ -74,7 +77,11 @@ class EPD : public GFX {
     unsigned data_command_gpio;
     unsigned reset_gpio;
     unsigned busy_gpio;
-    unsigned enable_gpio;
+    // Power-enable for the display's regulator, as on the eInk Friend
+    // breakout. Boards that wire the panel directly (e.g. the Feather RP2040
+    // ThinkInk's 24-pin connector) have nothing to switch, so leave this at
+    // `no_pin` and the driver skips the power gating entirely.
+    int enable_gpio = no_pin;
   };
 
   EPD(int width, int height, async_context_t* ctx, const Pins& pins);
@@ -117,6 +124,17 @@ class EPD : public GFX {
   virtual void setRAMAddress(uint16_t x, uint16_t y) = 0;
 
   virtual picoro::Coroutine<void> busy_wait() = 0;
+
+  // Suspend until the BUSY pin reads low, i.e. until the panel finishes
+  // whatever it is doing. Resumes immediately if it is already low. This is
+  // what a driver's `busy_wait()` wants unless it has a reason to do
+  // otherwise.
+  picoro::Coroutine<void> waitForBusyLow();
+
+  // True if this board switches the display's power; see `Pins::enable_gpio`.
+  bool haveEnablePin() const {
+    return _enable_pin >= 0;
+  }
 
   /**************************************************************************/
   /*!

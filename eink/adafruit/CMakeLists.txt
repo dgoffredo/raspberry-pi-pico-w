@@ -1,7 +1,8 @@
 add_library(adafruit STATIC
         EPD.cpp
         GFX.cpp
-        drivers/SSD1680.cpp)
+        drivers/SSD1680.cpp
+        drivers/SSD1683.cpp)
 
 # Headers are included with angle brackets relative to the project root, e.g.
 # <adafruit/EPD.h>, <adafruit/HAL.h>, <adafruit/drivers/SSD1680.h>. That root

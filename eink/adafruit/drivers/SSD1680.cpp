@@ -2,9 +2,7 @@
 #include <adafruit/HAL.h>
 
 #include <picoro/debug.h>
-#include <picoro/gpio.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -147,49 +145,7 @@ void SSD1680::_init() {
 */
 /**************************************************************************/
 picoro::Coroutine<void> SSD1680::busy_wait() {
-  struct PinLow : public picoro::GPIOSubscriber {
-    async_context_t* const ctx;
-    const unsigned pin;
-    std::coroutine_handle<> continuation;
-
-    PinLow(async_context_t* ctx, unsigned pin) : ctx(ctx), pin(pin) {}
-
-    Result handle_events(std::span<const picoro::GPIOEvent> events) override {
-      if (std::ranges::any_of(events, [](const auto& event) { return event.mask & GPIO_IRQ_EDGE_FALL; })) {
-        continuation.resume(); // destroys `*this`
-        return remove_me;
-      }
-      return keep_me;
-    }
-
-    bool await_ready() {
-      picoro::gpio_subscribe(ctx, pin, *this);
-      const bool ready = !digitalRead(pin);
-      if (ready) {
-        picoro::gpio_unsubscribe(pin, *this);
-      }
-      return ready;
-    }
-
-    void await_suspend(std::coroutine_handle<> then) {
-      continuation = then;
-    }
-
-    void await_resume() {}
-  };
-
-  // wait for busy pin to go low
-  picoro::debug("Waiting for busy pin to go low.\n");
-  co_await PinLow(_ctx, _busy_pin);
-  picoro::debug("Busy pin went low.\n");
-
-  /*
-  picoro::debug("Waiting for busy pin to go low.\n");
-  while (digitalRead(_busy_pin)) {
-    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
-  }
-  picoro::debug("Busy pin went low.\n");
-  */
+  co_await waitForBusyLow();
 }
 
 /**************************************************************************/
@@ -283,7 +239,9 @@ picoro::Coroutine<void> SSD1680::powerDown() {
   buf[0] = 0x01;
   EPD_command(SSD1680_DEEP_SLEEP, buf, 1);
   co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(100));
-  gpio_put(_enable_pin, 0);
+  if (haveEnablePin()) {
+    gpio_put(unsigned(_enable_pin), 0);
+  }
 }
 
 /**************************************************************************/
