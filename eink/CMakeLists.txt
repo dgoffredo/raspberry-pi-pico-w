@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.12)
 
-set(PICO_BOARD "pico2_w" CACHE STRING "The particular Raspberry Pi Pico board")
-set(PICO_PLATFORM "rp2350-riscv" CACHE STRING "The target platform on the Pico board")
+set(PICO_BOARD "adafruit_feather_rp2040" CACHE STRING "The particular rp2040/rp2350 compatible board")
+# set(PICO_BOARD "pico2_w" CACHE STRING "The particular Raspberry Pi Pico board")
+# set(PICO_PLATFORM "rp2350-riscv" CACHE STRING "The target platform on the Pico board")
 set(PICO_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/pico-sdk" CACHE PATH "Path to the Raspberry Pi Pico SDK")
 
 include(${PICO_SDK_PATH}/pico_sdk_init.cmake)
@@ -16,6 +17,14 @@ pico_sdk_init()
 if(TARGET tinyusb_common_base)
         set_target_properties(tinyusb_common_base PROPERTIES SYSTEM ON)
 endif()
+
+# Adafruit Feather RP2040 ThinkInk has a fancy color LED, and a slightly different internal pin
+# layout than the original Adafruit Feather RP2040.
+target_compile_definitions(eink PRIVATE
+  PICO_DEFAULT_WS2812_PIN=21
+  PICO_DEFAULT_WS2812_POWER_PIN=20
+  )
+
 
 add_compile_options(-Wall -Werror -Wno-psabi)
 
@@ -123,8 +132,8 @@ target_link_libraries(eink
         picoro_gpio
         picoro_sleep
 
-        # pico_status_led
-        pico_cyw43_arch_poll
+        pico_status_led
+        # pico_cyw43_arch_poll
         pico_stdlib
         pico_time
 

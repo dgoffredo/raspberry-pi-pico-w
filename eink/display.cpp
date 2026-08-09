@@ -3,9 +3,9 @@
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
-#include <libschrift/schrift.h>
+#include <pico/status_led.h>
 
-#include <pico/cyw43_arch.h>
+#include <libschrift/schrift.h>
 
 #include <algorithm>
 #include <cmath>
@@ -21,11 +21,10 @@ constexpr int kPartialsPerFull = 20;
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
-    // TODO
-    /*struct Guard {
-        Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1); }
-        ~Guard() { cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 0); }
-    } guard;*/
+    struct Guard {
+        Guard() { TODO_on(); }
+        ~Guard() { TODO_off(); }
+    } guard;
 
     Display::PanelGuard guard(display);
 
@@ -189,7 +188,7 @@ Display::PanelGuard::~PanelGuard() {
     display.panel_idle_broadcaster.publish(Void{});
 }
 
-picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
+picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_420_Grayscale4_MFGN& eink, Display& display) {
   const FontInfo* font_info = nullptr;
   SFT_Font* font = nullptr;
   Display::Time time = {};
@@ -246,15 +245,16 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     if (display.customMessage()) {
       if (custom_changed || font_changed || refresh_requested || rotation_changed) {
         Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
+        (void)refresh; // TODO
         if (rotation_changed) {
           refresh = Display::Refresh::full;
         }
-        if (refresh == Display::Refresh::full) {
+        if (true/* TODO: refresh == Display::Refresh::full*/) {
           co_await withPanel(display, eink.display(true));
-          eink.snapshotDisplayed();
+          // TODO eink.snapshotDisplayed();
           partials_since_full = 0;
         } else {
-          co_await withPanel(display, eink.displayPartial(true));
+          // TODO co_await withPanel(display, eink.displayPartial(true));
           ++partials_since_full;
         }
         full_redraw_pending = true;

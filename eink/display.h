@@ -4,7 +4,7 @@
 #include <picoline.h>
 
 #include <adafruit/GFX.h>
-#include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
+#include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
 
 #include <libschrift/schrift.h>
 
@@ -116,6 +116,6 @@ private:
 
 picoro::Coroutine<void> display_server(
     picoline::Console& console,
-    adafruit::ThinkInk_266_Grayscale4_MFGN& eink,
+    adafruit::ThinkInk_420_Grayscale4_MFGN& eink,
     Display& display);
 

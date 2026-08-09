@@ -14,8 +14,7 @@ struct Peripherals {
 
   adafruit::EPD::Pins display;
 
-  I2CBus scd41_bus;
-  I2CBus sht30_ds3231_bus;
+  I2CBus sht45_ds3231_scd41_bus;
 
   unsigned ds3231_alarm_gpio;
   unsigned temperature_unit_button_gpio;
@@ -49,21 +48,14 @@ inline constexpr Peripherals peripherals = {
         .enable_gpio = 12,
     },
 
-    .scd41_bus = {
+    .sht45_ds3231_scd41_bus = {
         .i2c_index = 1,
-        .sda_gpio = 18,
-        .scl_gpio = 19,
+        .sda_gpio = 2,
+        .scl_gpio = 3,
         .baud_rate_hz = 100 * 1000,
     },
 
-    .sht30_ds3231_bus = {
-        .i2c_index = 0,
-        .sda_gpio = 0,
-        .scl_gpio = 1,
-        .baud_rate_hz = 100 * 1000,
-    },
-
-    .ds3231_alarm_gpio = 14,
-    .temperature_unit_button_gpio = 15,
-    .font_button_gpio = 22,
+    .ds3231_alarm_gpio = 5,
+    .temperature_unit_button_gpio = 6,
+    .font_button_gpio = 9,
 };

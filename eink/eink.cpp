@@ -9,10 +9,12 @@
 #include <timezone.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
+#include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
 
 #include <picoro/coroutine.h>
 #include <picoro/drivers/sensirion/scd4x.h>
-#include <picoro/drivers/sensirion/sht3x.h>
+// #include <picoro/drivers/sensirion/sht3x.h>
+#include <picoro/drivers/sensirion/sht4x.h>
 #include <picoro/event_loop.h>
 #include <picoro/gpio.h>
 #include <picoro/sleep.h>
@@ -21,7 +23,7 @@
 
 #include <pico/async_context_poll.h>
 #include <pico/bootrom.h>
-#include <pico/cyw43_arch.h>
+// #include <pico/cyw43_arch.h>
 // #include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>
@@ -429,10 +431,19 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
 
 picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
   picoro::sensirion::SCD4x scd41{ctx};
-  scd41.device.instance = I2C_INSTANCE(peripherals.scd41_bus.i2c_index);
+  scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
 
-  picoro::sensirion::SHT3x sht30{ctx};
-  sht30.device.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index);
+  picoro::sensirion::SHT4x sht45{ctx};
+  sht45.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
+
+  {
+    std::uint32_t serial;
+    if (const int rc = co_await sht45.read_serial_number(&serial)) {
+      console.printf("sht45: cannot read serial number: error %d\n", rc);
+    } else {
+      console.printf("sht45: serial number 0x%x\n", int(serial));
+    }
+  }
 
   // The SCD4x datasheet asks for 1000 ms after power-up before any command.
   co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
@@ -481,11 +492,10 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
 
     float celsius = 0;
     float humidity_percent = 0;
-    if (const int rc = co_await sht30.measure_single_shot_high_repeatability(&celsius,
-                                                                             &humidity_percent)) {
-      console.printf("sht30: cannot read measurement: error %d\n", rc);
+    if (const int rc = co_await sht45.measure(&celsius, &humidity_percent)) {
+      console.printf("sht45: cannot read measurement: error %d\n", rc);
     } else {
-      console.printf("sht30: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      console.printf("sht45: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
       display.temperature.celsius = celsius;
       display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
       updated = true;
@@ -500,12 +510,7 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
 int main() {
   stdio_init_all();
 
-  // The SCD41 is the slowest device on this bus: its datasheet caps SCL at
-  // 100 kHz.
-  init_i2c_bus(peripherals.scd41_bus);
-
-  // The SHT30 and DS3132 share the other bus.
-  init_i2c_bus(peripherals.sht30_ds3231_bus);
+  init_i2c_bus(peripherals.sht45_ds3231_scd41_bus);
 
   async_context_poll_t context = {};
   if (!async_context_poll_init_with_defaults(&context)) {
@@ -515,7 +520,7 @@ int main() {
   async_context_t *const ctx = &context.core;
 
   Display display;
-  DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index)});
+  DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
   Timezone timezone;
   SettingsStore store;
   picoline::Console console(
@@ -561,7 +566,8 @@ int main() {
   }
   */
 
-  adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
+  // adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
+  adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
