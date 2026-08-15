@@ -150,6 +150,7 @@ target_link_libraries(eink
         pico_stdlib
         pico_time
 
+        hardware_adc
         hardware_flash
         hardware_gpio
         hardware_i2c

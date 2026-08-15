@@ -19,6 +19,7 @@
 #include <picoro/gpio.h>
 #include <picoro/sleep.h>
 
+#include <hardware/adc.h>
 #include <hardware/i2c.h>
 
 #include <pico/async_context_poll.h>
@@ -508,6 +509,34 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
   }
 }
 
+picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& console) {
+  const unsigned vbus_sense_gpio = 13;
+  gpio_set_function(vbus_sense_gpio, GPIO_FUNC_SIO);
+  gpio_set_dir(vbus_sense_gpio, GPIO_IN);
+  gpio_set_pulls(vbus_sense_gpio, false, false); // neither up nor down
+
+  const unsigned bat_sense_gpio = 28;
+  adc_init();
+  adc_gpio_init(bat_sense_gpio);
+  adc_select_input(2);
+
+  for (;; co_await picoro::sleep_for(ctx, std::chrono::seconds(2))) {
+    if (gpio_get(vbus_sense_gpio)) {
+      console.printf("USB is connected\n");
+      colored_status_led_set_state(false);
+    } else {
+      console.printf("USB is disconnected\n");
+      colored_status_led_set_on_with_color(
+          PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
+    }
+
+    // 12-bit conversion, assume max value == ADC_VREF == 3.3 V
+    const float conversion_factor = 3.3f / (1 << 12);
+    const uint16_t result = adc_read();
+    console.printf("Raw value: 0x%03x, voltage: %f V, compensating for divider: %f V\n", result, result * conversion_factor, result * conversion_factor * 2);
+  }
+}
+
 namespace StackSaver {
 
 async_context_poll_t context = {};
@@ -585,5 +614,6 @@ int main() {
     monitor_clock(ctx, console, realtime_clock, timezone, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
+    monitor_power(ctx, console),
     monitor_font_button(ctx, console, store, timezone, display));
 }

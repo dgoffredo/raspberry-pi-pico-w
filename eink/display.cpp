@@ -31,18 +31,13 @@ constexpr std::uint8_t kUpsideDownRotation = kUprightRotation + 2;
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
-    // Light the on-board NeoPixel for as long as the panel is being driven.
-    // Dim on purpose: this LED is bright enough to read by, and at full white
-    // it would draw more than the panel does. `main` calls `status_led_init`;
-    // without it these are silent no-ops, so a missing init shows up as a dark
-    // LED rather than as a crash.
-    struct LEDGuard {
+    /*struct LEDGuard {
         LEDGuard() {
             colored_status_led_set_on_with_color(
                 PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
         }
         ~LEDGuard() { colored_status_led_set_state(false); }
-    } led_guard;
+    } led_guard;*/
 
     Display::PanelGuard guard(display);
 
