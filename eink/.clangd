@@ -1,0 +1,72 @@
+# clangd configuration for this project.
+#
+# clangd gets its flags from build/compile_commands.json, which CMake
+# regenerates for whichever toolchain CMakeLists.txt selects, so nothing here
+# names a compiler or a target -- switching between ARM and RISC-V needs only a
+# re-run of cmake (plus, in VS Code, "clangd: Restart language server").
+#
+# What does need help is *header* files. picoro is header-only, so none of its
+# headers appear in compile_commands.json, and clangd has to guess a command by
+# interpolating from some other file. It scores candidates on filename
+# similarity, which sends picoro/gpio.h to the SDK's hardware_gpio/gpio.c and
+# picoro/drivers/sensirion/i2c.h to hardware_i2c/i2c.c -- C commands, for C++
+# headers. The fragments below repair the guesses.
+#
+# Paths in Add: are relative to the compile command's working directory, which
+# is the build directory (eink/build).
+
+# Every picoro header is C++, whatever .c file clangd may have guessed from.
+# Dropping -std=gnu11 matters as much as adding -xc++: the two conflict, and
+# clangd reports the conflict instead of parsing the file.
+If:
+  PathMatch: picoro/include/.*\.h
+CompileFlags:
+  Remove: [-std=*]
+  Add: [-xc++, -std=gnu++23]
+
+---
+# The sensirion drivers include <hardware/i2c.h>. Whichever command clangd
+# interpolates for them need not have hardware_i2c on its include path, so put
+# it there.
+If:
+  PathMatch: picoro/include/picoro/drivers/sensirion/.*\.h
+CompileFlags:
+  Add: [-isystem, ../pico-sdk/src/rp2_common/hardware_i2c/include]
+
+---
+# These two headers cannot be parsed in this project no matter what flags they
+# are given, and the errors say nothing about the code:
+#
+#   - tcp.h needs lwIP, whose submodule (pico-sdk/lib/lwip) is not checked out
+#     here; eink builds the CYW43 driver with CYW43_LWIP=0 and no TCP/IP stack.
+#   - dht22.h needs dht22.pio.h, which pico_generate_pio_header only emits for
+#     targets that link picoro_drivers_dht22. eink does not.
+#
+# -ferror-limit=0 is not about seeing more errors; it stops clang from emitting
+# the "too many errors emitted" fatal, which Suppress cannot silence.
+If:
+  PathMatch: [picoro/include/picoro/tcp\.h, picoro/include/picoro/drivers/dht22\.h]
+CompileFlags:
+  Add: [-ferror-limit=0]
+Diagnostics:
+  Suppress: '*'
+
+---
+# Vendored C headers that are not self-contained: they use int16_t, bool and
+# friends without including <stdint.h> or <stdbool.h>, and only compile because
+# every .c file that includes them includes those first. clangd parses a header
+# on its own, so hand it the prelude instead of patching upstream code.
+If:
+  PathMatch: [acetimec/src/.*\.h, libschrift/.*\.h]
+CompileFlags:
+  Add:
+    - -include
+    - stdint.h
+    - -include
+    - stdbool.h
+    # Same idea for acetimec's own atc_time_t, which its headers use freely.
+    - -include
+    - acetimec/common.h
+    # A static inline in a header looks unused when the header is the whole
+    # translation unit. -Werror is on, so without this it reads as an error.
+    - -Wno-unused-function
