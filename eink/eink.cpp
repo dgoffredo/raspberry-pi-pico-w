@@ -79,6 +79,21 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
 
 }  // namespace
 
+enum class PowerSource { usb, battery };
+
+PowerSource currentPowerSource() {
+  // one-time initialization of the pin, then just return whether the pin is high or low
+  const static unsigned vbus_sense_gpio = []() {
+    const unsigned gpio = 13;
+    gpio_set_function(gpio, GPIO_FUNC_SIO);
+    gpio_set_dir(gpio, GPIO_IN);
+    gpio_set_pulls(gpio, false, false); // pulled neither up nor down
+    return gpio;
+  }();
+
+  return gpio_get(vbus_sense_gpio) ? PowerSource::usb : PowerSource::battery;
+}
+
 void save_settings(picoline::Console& console, SettingsStore& store, const Timezone& timezone,
                    const Display& display) {
   Settings settings;
@@ -430,6 +445,28 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
   }
 }
 
+picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console, DS3231& clock, Timezone& timezone, Display& display) {
+  // TODO:
+  // - set up SHT45
+  // - set up SCD41
+  //     - if we're on USB, periodic measurements. If we're on battery, low power periodic measurements.
+  // - loop:
+  //     - read SHT45 (if possible)
+  //     - read SCD41 (if possible)
+  //     - read DS3231
+  //     - log the above information briefly as the data is collected
+  //     - send the collected data to the display server
+  //     - based on whether we're on battery or USB (currentPowerSource), set the DS3231 for the next {second=0 or second=30}, or next {second=5n}
+  //         - and, if necessary, reconfigure the SCD41 (switching to low power or regular measurement mode)
+  //     - wait for the alarm
+  (void)ctx;
+  (void)console;
+  (void)clock;
+  (void)timezone;
+  (void)display;
+  co_return; // TODO: stub to appease compiler
+}
+
 picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
   picoro::sensirion::SCD4x scd41{ctx};
   scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
@@ -510,18 +547,13 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
 }
 
 picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& console) {
-  const unsigned vbus_sense_gpio = 13;
-  gpio_set_function(vbus_sense_gpio, GPIO_FUNC_SIO);
-  gpio_set_dir(vbus_sense_gpio, GPIO_IN);
-  gpio_set_pulls(vbus_sense_gpio, false, false); // neither up nor down
-
   const unsigned bat_sense_gpio = 28;
   adc_init();
   adc_gpio_init(bat_sense_gpio);
   adc_select_input(2);
 
   for (;; co_await picoro::sleep_for(ctx, std::chrono::seconds(2))) {
-    if (gpio_get(vbus_sense_gpio)) {
+    if (currentPowerSource() == PowerSource::usb) {
       console.printf("USB is connected\n");
       colored_status_led_set_state(false);
     } else {
@@ -537,27 +569,25 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
   }
 }
 
-namespace StackSaver {
+int main() {
+  stdio_init_all();
 
-async_context_poll_t context = {};
-async_context_t *const ctx = &context.core;
-Display display;
-DS3231 realtime_clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
-Timezone timezone;
-SettingsStore store;
-picoline::Console console(
+  // We were running out of stack space on the RP2040 (RP2350 has more room).
+  // Rather than getting a larger stack, just make these `static`.
+  // It makes no difference to anybody outside of `main()`.
+  static async_context_poll_t context = {};
+  static async_context_t *const ctx = &context.core;
+  static Display display;
+  static DS3231 realtime_clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
+  static Timezone timezone;
+  static SettingsStore store;
+  static picoline::Console console(
     {.prompt = "eink> ",
      .on_command = [](picoline::Console& console, std::string_view line) {
        handle_command(ctx, console, realtime_clock, store, timezone, display, line);
      }});
-  // adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
-  adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
-
-} // namespace StackSaver
-
-int main() {
-  stdio_init_all();
-  using namespace StackSaver;
+  // static adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
+  static adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   init_i2c_bus(peripherals.sht45_ds3231_scd41_bus);
 
@@ -611,8 +641,9 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
-    monitor_clock(ctx, console, realtime_clock, timezone, display),
-    monitor_sensors(ctx, console, display),
+    // monitor_clock(ctx, console, realtime_clock, timezone, display),
+    // monitor_sensors(ctx, console, display),
+    monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
     monitor_power(ctx, console),
     monitor_font_button(ctx, console, store, timezone, display));
