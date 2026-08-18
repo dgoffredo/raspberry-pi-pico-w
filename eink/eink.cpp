@@ -445,26 +445,186 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
   }
 }
 
-picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console, DS3231& clock, Timezone& timezone, Display& display) {
-  // TODO:
-  // - set up SHT45
-  // - set up SCD41
-  //     - if we're on USB, periodic measurements. If we're on battery, low power periodic measurements.
-  // - loop:
-  //     - read SHT45 (if possible)
-  //     - read SCD41 (if possible)
-  //     - read DS3231
-  //     - log the above information briefly as the data is collected
-  //     - send the collected data to the display server
-  //     - based on whether we're on battery or USB (currentPowerSource), set the DS3231 for the next {second=0 or second=30}, or next {second=5n}
-  //         - and, if necessary, reconfigure the SCD41 (switching to low power or regular measurement mode)
-  //     - wait for the alarm
-  (void)ctx;
-  (void)console;
-  (void)clock;
-  (void)timezone;
-  (void)display;
-  co_return; // TODO: stub to appease compiler
+namespace {
+
+// The wake cadence, and with it the SCD41's measurement mode. The two are
+// chosen together because the sensor's own intervals happen to match: normal
+// periodic measurement produces a reading every 5 s, low power every 30 s, so
+// each cadence is exactly fast enough to have something new to show.
+constexpr int usb_period_seconds = 5;
+constexpr int battery_period_seconds = 30;
+
+// The DS3231 has no "every N seconds" alarm -- the finest repeating one it has
+// matches the seconds register, so it fires once per minute. The sub-minute
+// cadence comes from moving the target on every wake, which is uniform and
+// drift-free exactly when the period divides 60.
+static_assert(60 % usb_period_seconds == 0);
+static_assert(60 % battery_period_seconds == 0);
+
+int alarmPeriodSeconds(PowerSource source) {
+  return source == PowerSource::usb ? usb_period_seconds : battery_period_seconds;
+}
+
+// The next second-of-the-minute to wake at, given that it is now `second`.
+//
+// The result is always a multiple of `period`, so that if it divides 60 we're guaranteed to wake up
+// at least when the minute changes.
+//
+// In practice `period` is either 5 or 30.
+int nextAlarmSecond(int second, int period) {
+  return ((second / period + 1) * period) % 60;
+}
+
+// Begin measuring in whichever mode suits `source`. Returns false having
+// already complained to the console.
+picoro::Coroutine<bool> startMeasuring(picoline::Console& console,
+                                       const picoro::sensirion::SCD4x& scd41,
+                                       PowerSource source) {
+  int rc;
+  if (source == PowerSource::usb) {
+    rc = co_await scd41.start_periodic_measurement();
+  } else {
+    rc = co_await scd41.start_low_power_periodic_measurement();
+  }
+
+  if (rc) {
+    console.printf("scd41: cannot start %s measurement: error %d\n",
+                   source == PowerSource::usb ? "periodic" : "low power periodic", rc);
+    co_return false;
+  }
+  co_return true;
+}
+
+}  // namespace
+
+picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console,
+                                                  DS3231& clock, Timezone& timezone,
+                                                  Display& display) {
+  picoro::sensirion::SCD4x scd41{ctx};
+  scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
+
+  picoro::sensirion::SHT4x sht45{ctx};
+  sht45.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
+
+  {
+    std::uint32_t serial;
+    if (const int rc = co_await sht45.read_serial_number(&serial)) {
+      console.printf("sht45: cannot read serial number: error %d\n", rc);
+    } else {
+      console.printf("sht45: serial number 0x%x\n", int(serial));
+    }
+  }
+
+  // The SCD4x datasheet asks for 1000 ms after power-up before any command.
+  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
+
+  // A reflash doesn't power-cycle the SCD41, so it may still be measuring from
+  // the previous run. While it is, it rejects everything but a handful of
+  // commands, so stop first. An error here just means it wasn't measuring.
+  co_await scd41.stop_periodic_measurement();
+
+  {
+    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(10)); // maybe it helps
+    std::uint16_t serial0 = 0, serial1 = 0, serial2 = 0;
+    if (const int rc = co_await scd41.get_serial_number(&serial0, &serial1, &serial2)) {
+      console.printf("scd41: cannot read serial number: error %d\n", rc);
+    } else {
+      console.printf("scd41: serial number %04x%04x%04x\n", serial0, serial1, serial2);
+    }
+  }
+
+  PowerSource source = currentPowerSource();
+  co_await startMeasuring(console, scd41, source);
+
+  // Arm the alarm before subscribing to the pin, so that a stale alarm flag
+  // isn't holding INT/SQW low when the edge interrupt is armed.
+  {
+    DS3231::Datetime now;
+    const int second = clock.readTime(&now) ? now.second : 0;
+    if (!clock.configureSecondsAlarm(nextAlarmSecond(second, alarmPeriodSeconds(source)))) {
+      console.printf("ds3231: cannot configure the alarm\n");
+    }
+  }
+
+  Alarm alarm({.ctx = ctx, .gpio_pin = peripherals.ds3231_alarm_gpio});
+
+  for (;;) {
+    colored_status_led_set_on_with_color(
+        PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
+    DS3231::Datetime now;
+    if (!clock.readTime(&now)) {
+      console.printf("ds3231: cannot read the time\n");
+    } else {
+      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
+                     now.hour, now.minute, now.second);
+      show_local_time(timezone, display, now);
+    }
+
+    bool updated = false;
+
+    bool ready = false;
+    if (const int rc = co_await scd41.get_data_ready_flag(&ready)) {
+      console.printf("scd41: cannot query data-ready: error %d\n", rc);
+    } else if (ready) {
+      std::uint16_t co2_ppm = 0;
+      std::int32_t temperature_m_deg_c = 0;
+      std::int32_t humidity_m_percent = 0;
+      if (const int rc = co_await scd41.read_measurement(&co2_ppm, &temperature_m_deg_c,
+                                                         &humidity_m_percent)) {
+        console.printf("scd41: cannot read measurement: error %d\n", rc);
+      } else {
+        console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
+                       temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        display.co2_ppm = co2_ppm;
+        updated = true;
+      }
+    }
+
+    float celsius = 0;
+    float humidity_percent = 0;
+    if (const int rc = co_await sht45.measure(&celsius, &humidity_percent)) {
+      console.printf("sht45: cannot read measurement: error %d\n", rc);
+    } else {
+      console.printf("sht45: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      display.temperature.celsius = celsius;
+      display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
+      updated = true;
+    }
+
+    if (updated) {
+      display.notifyOfUpdate();
+    }
+
+    if (const PowerSource latest = currentPowerSource(); latest != source) {
+      source = latest;
+      console.printf("power: now on %s\n", source == PowerSource::usb ? "USB" : "battery");
+      // stop_periodic_measurement() already waits out the sensor's 500 ms
+      // command time, so the start below is safe to issue immediately.
+      co_await scd41.stop_periodic_measurement();
+      co_await startMeasuring(console, scd41, source);
+    }
+
+    // Read the time again rather than reusing `now`: everything above takes
+    // time -- the SCD41's stop/start alone is over half a second -- and the
+    // target has to be computed from the moment the write happens, or it can be
+    // armed for a second that has already gone by.
+    DS3231::Datetime armed_at;
+    if (!clock.readTime(&armed_at)) {
+      console.printf("ds3231: cannot read the time\n");
+    } else if (!clock.setAlarmSecond(
+                   nextAlarmSecond(armed_at.second, alarmPeriodSeconds(source)))) {
+      console.printf("ds3231: cannot set the alarm\n");
+    }
+
+    // Release INT/SQW only once the new target is in place, so that clearing
+    // the flag cannot immediately re-trigger on the second we just served.
+    if (!clock.clearAlarmFlags()) {
+      console.printf("ds3231: cannot acknowledge the alarm\n");
+    }
+
+    colored_status_led_set_state(false);
+    co_await alarm;
+  }
 }
 
 picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
@@ -555,11 +715,11 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
   for (;; co_await picoro::sleep_for(ctx, std::chrono::seconds(2))) {
     if (currentPowerSource() == PowerSource::usb) {
       console.printf("USB is connected\n");
-      colored_status_led_set_state(false);
+      // colored_status_led_set_state(false);
     } else {
       console.printf("USB is disconnected\n");
-      colored_status_led_set_on_with_color(
-          PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
+      // colored_status_led_set_on_with_color(
+      //     PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
     }
 
     // 12-bit conversion, assume max value == ADC_VREF == 3.3 V

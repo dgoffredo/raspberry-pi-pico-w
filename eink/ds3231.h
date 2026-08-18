@@ -58,6 +58,21 @@ public:
   // Fire INT/SQW at the top of every minute, and clear any pending alarm.
   bool configurePerMinuteAlarm();
 
+  // Fire INT/SQW whenever the seconds register reads `second`, and clear any
+  // pending alarm. This is alarm 1 rather than alarm 2, because alarm 2 has no
+  // seconds register.
+  //
+  // Note that this still fires only once per minute: the chip has no "every N
+  // seconds" mode. A sub-minute cadence comes from moving the target on each
+  // wake -- see `setAlarmSecond`.
+  bool configureSecondsAlarm(int second);
+
+  // Move the alarm-1 match to `second`, leaving the mask and enable bits as
+  // `configureSecondsAlarm` left them. One register write, which is why the
+  // move-the-target trick is nearly free: the alarm flag has to be cleared over
+  // I2C on every wake anyway.
+  bool setAlarmSecond(int second);
+
   // Release INT/SQW so that it can assert again.
   bool clearAlarmFlags();
 

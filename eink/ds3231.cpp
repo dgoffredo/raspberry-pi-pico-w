@@ -8,12 +8,14 @@
 namespace {
 
 constexpr std::uint8_t seconds_register = 0x00;
+constexpr std::uint8_t alarm1_seconds_register = 0x07;
 constexpr std::uint8_t alarm2_minutes_register = 0x0b;
 constexpr std::uint8_t control_register = 0x0e;
 constexpr std::uint8_t status_register = 0x0f;
 
 constexpr std::uint8_t alarm_mask_bit = 0x80;
 constexpr std::uint8_t control_intcn = 0x04;
+constexpr std::uint8_t control_a1ie = 0x01;
 constexpr std::uint8_t control_a2ie = 0x02;
 constexpr std::uint8_t status_a1f = 0x01;
 constexpr std::uint8_t status_a2f = 0x02;
@@ -139,6 +141,32 @@ bool DS3231::configurePerMinuteAlarm() {
   }
 
   return clearAlarmFlags();
+}
+
+bool DS3231::configureSecondsAlarm(int second) {
+  // A1M1 clear with A1M2, A1M3 and A1M4 set is "match when the seconds match",
+  // the finest repeating alarm the chip offers. The registers are seconds,
+  // minutes, hours, day/date; only the first carries a value.
+  //
+  // `to_bcd` of anything under 60 leaves the high bit clear, which is what
+  // makes A1M1 zero.
+  const std::uint8_t registers[4] = {to_bcd(second), alarm_mask_bit, alarm_mask_bit,
+                                     alarm_mask_bit};
+  if (!writeRegisters(alarm1_seconds_register, registers, sizeof registers)) {
+    return false;
+  }
+
+  const std::uint8_t control = control_intcn | control_a1ie;
+  if (!writeRegisters(control_register, &control, 1)) {
+    return false;
+  }
+
+  return clearAlarmFlags();
+}
+
+bool DS3231::setAlarmSecond(int second) {
+  const std::uint8_t value = to_bcd(second);
+  return writeRegisters(alarm1_seconds_register, &value, 1);
 }
 
 bool DS3231::clearAlarmFlags() {
