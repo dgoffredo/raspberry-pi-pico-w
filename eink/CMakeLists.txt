@@ -71,6 +71,13 @@ add_library(acetimec STATIC
 target_include_directories(acetimec SYSTEM PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
 
+# acetimec's atc_processor_create_abbreviation calls strncpy with the size of
+# the destination and then terminates the string by hand on the very next line.
+# That is correct, but -O3 inlines the caller, the bound becomes a constant, and
+# -Wstringop-truncation fires on the strncpy without crediting the line after
+# it. Hence release-only, and hence not our bug to fix.
+target_compile_options(acetimec PRIVATE -Wno-stringop-truncation)
+
 add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.

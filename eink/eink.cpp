@@ -628,8 +628,8 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
                                   GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
 
   for (;;) {
-    colored_status_led_set_on_with_color(
-        PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
+    // colored_status_led_set_on_with_color(
+    //     PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
     DS3231::Datetime now;
     const bool time_is_good = clock.readTime(&now);
     if (!time_is_good) {
@@ -714,7 +714,7 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
       co_await picoro::sleep_for(ctx, std::chrono::seconds(1));
     }
 
-    colored_status_led_set_state(false);
+    // colored_status_led_set_state(false);
 
     // The interrupt handler masked the level when it fired, since a level
     // cannot be acknowledged. Now that the alarm has been dealt with, put it
@@ -731,7 +731,8 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
   const unsigned red_led_pin = 13;
   gpio_set_function(red_led_pin, GPIO_FUNC_SIO);
   gpio_set_dir(red_led_pin, GPIO_OUT);
-  gpio_put(red_led_pin, 1);   // LED on
+  // No initial state: the loop below runs its body before it first suspends,
+  // and that sets the LED from the power source.
 
   picoro::AwaitMux vbus_edge(ctx);
   picoro::GPIOAwaitSource on_vbus(vbus_edge, 0, peripherals.vbus_sense_gpio,
@@ -787,9 +788,26 @@ int main() {
 
   // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
   // flashes it while the panel is being driven.
-  if (!status_led_init()) {
-      std::printf("Failed to initialize the status LEDs\n");
-  }
+  // if (!status_led_init()) {
+  //     std::printf("Failed to initialize the status LEDs\n");
+  // }
+
+  // Powering the NeoPixel down, since `status_led_init()` above -- which is
+  // what used to drive its gate high -- is commented out for power
+  // measurements. Two reasons this is not just an omission:
+  //
+  //   - Showing black is not the same as being off. The WS2812's controller
+  //     draws its quiescent current, on the order of a milliamp, whenever it
+  //     has power, and that is the same order as the whole dormant budget.
+  //   - `status_led_deinit()` does drive the gate low, but then calls
+  //     `gpio_deinit()`, which leaves it floating. For a gate, floating is
+  //     undefined rather than off, so drive it and keep driving it.
+  //
+  // With the PIO never claimed, `colored_status_led_*` are no-ops, so the calls
+  // in `display.cpp` are harmless if they come back before this does.
+  gpio_init(PICO_DEFAULT_WS2812_POWER_PIN);
+  gpio_put(PICO_DEFAULT_WS2812_POWER_PIN, false);
+  gpio_set_dir(PICO_DEFAULT_WS2812_POWER_PIN, GPIO_OUT);
 
   if (!async_context_poll_init_with_defaults(&context)) {
       std::printf("Failed to initialize async_context_poll_t\n");
