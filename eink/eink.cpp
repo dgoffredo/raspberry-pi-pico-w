@@ -399,6 +399,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     }
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
+  } else if (line == "dormant wakes") {
+    console.printf("%llu\n", picoro::dormant_wakes);
   } else {
     console.printf("unrecognized command; try \"help\"\n");
   }
