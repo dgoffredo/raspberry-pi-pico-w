@@ -71,13 +71,13 @@ add_library(acetimec STATIC
 target_include_directories(acetimec SYSTEM PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
 
-add_executable(eink eink.cpp banner.cpp display.cpp dormant.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
 #
-# dormant.cpp is deliberately not in this list: it leans on SDK macros
-# (fixed_bitset_init and friends) that are GCC statement expressions, which
-# -pedantic rejects.
+# picoro/src/dormant.cpp is deliberately not in this list: it leans on SDK
+# macros (fixed_bitset_init and friends) that are GCC statement expressions,
+# which -pedantic rejects.
 set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
@@ -143,6 +143,7 @@ target_link_libraries(eink
 
         picoro_broadcaster
         picoro_coroutine
+        picoro_dormant
         picoro_drivers_sensirion_scd4x
         picoro_drivers_sensirion_sht3x
         picoro_event_loop
