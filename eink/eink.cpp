@@ -84,7 +84,7 @@ enum class PowerSource { usb, battery };
 PowerSource currentPowerSource() {
   // one-time initialization of the pin, then just return whether the pin is high or low
   const static unsigned vbus_sense_gpio = []() {
-    const unsigned gpio = 13;
+    const unsigned gpio = peripherals.vbus_sense_gpio;
     gpio_set_function(gpio, GPIO_FUNC_SIO);
     gpio_set_dir(gpio, GPIO_IN);
     gpio_set_pulls(gpio, false, false); // pulled neither up nor down
@@ -707,7 +707,12 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
 }
 
 picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& console) {
-  const unsigned bat_sense_gpio = 28;
+  const unsigned red_led_pin = 13;
+  gpio_set_function(red_led_pin, GPIO_FUNC_SIO);
+  gpio_set_dir(red_led_pin, GPIO_OUT);
+  gpio_put(red_led_pin, 1);   // LED on
+
+  const unsigned bat_sense_gpio = peripherals.vbat_sense_gpio;
   adc_init();
   adc_gpio_init(bat_sense_gpio);
   adc_select_input(2);
@@ -716,10 +721,12 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
     if (currentPowerSource() == PowerSource::usb) {
       console.printf("USB is connected\n");
       // colored_status_led_set_state(false);
+      gpio_put(red_led_pin, 1);
     } else {
       console.printf("USB is disconnected\n");
       // colored_status_led_set_on_with_color(
       //     PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
+      gpio_put(red_led_pin, 0);
     }
 
     // 12-bit conversion, assume max value == ADC_VREF == 3.3 V

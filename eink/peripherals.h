@@ -19,6 +19,8 @@ struct Peripherals {
   unsigned ds3231_alarm_gpio;
   unsigned temperature_unit_button_gpio;
   unsigned font_button_gpio;
+  unsigned vbus_sense_gpio;
+  unsigned vbat_sense_gpio;
 };
 
 inline constexpr Peripherals peripherals = {
@@ -48,4 +50,6 @@ inline constexpr Peripherals peripherals = {
     .ds3231_alarm_gpio = 5,
     .temperature_unit_button_gpio = 6,
     .font_button_gpio = 9,
+    .vbus_sense_gpio = 12,
+    .vbat_sense_gpio = 28, // ADC2
 };
