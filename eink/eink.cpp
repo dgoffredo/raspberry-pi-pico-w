@@ -517,8 +517,13 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
 
   enum { alarm_bit = 0, vbus_bit = 1 };
   picoro::AwaitMux alarm_or_vbus_edge(ctx);
+  // INT/SQW is open drain: it goes low when the alarm fires and stays low until
+  // the flags are cleared over I2C. A level trigger is the honest reading of
+  // that, and it fires the moment it is armed if the pin is already low, so an
+  // alarm asserted before anybody was waiting -- during a reflash, say -- is
+  // not lost.
   picoro::GPIOAwaitSource on_alarm(alarm_or_vbus_edge, alarm_bit,
-                                   peripherals.ds3231_alarm_gpio, GPIO_IRQ_EDGE_FALL);
+                                   peripherals.ds3231_alarm_gpio, GPIO_IRQ_LEVEL_LOW);
   picoro::GPIOAwaitSource on_vbus(alarm_or_vbus_edge, vbus_bit, peripherals.vbus_sense_gpio,
                                   GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
 
@@ -592,13 +597,19 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     // the flag cannot immediately re-trigger on the second we just served.
     if (!clock.clearAlarmFlags()) {
       console.printf("ds3231: cannot acknowledge the alarm\n");
+      // INT/SQW is therefore still low, and re-arming the level below will
+      // fire immediately. That retry is what we want -- the alternative is a
+      // clock that has stopped -- but it needs pacing, or it runs as fast as
+      // I2C allows.
+      co_await picoro::sleep_for(ctx, std::chrono::seconds(1));
     }
 
     colored_status_led_set_state(false);
 
-    if (!gpio_get(peripherals.ds3231_alarm_gpio)) {
-      alarm_or_vbus_edge.notify(alarm_bit);
-    }
+    // The interrupt handler masked the level when it fired, since a level
+    // cannot be acknowledged. Now that the alarm has been dealt with, put it
+    // back.
+    on_alarm.rearm();
     const std::uint32_t woke_by = co_await alarm_or_vbus_edge;
     if (woke_by & (1u << vbus_bit)) {
       console.printf("power: VBUS changed\n");
