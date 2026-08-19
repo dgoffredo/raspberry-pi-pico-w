@@ -1,39 +1,9 @@
 #pragma once
 
-#include <picoro/gpio.h>
-
 #include <hardware/i2c.h>
 
-#include <coroutine>
 #include <cstddef>
 #include <cstdint>
-#include <span>
-
-// A latching awaitable for the DS3231's open-drain INT/SQW pin, which goes low
-// when the alarm fires and stays low until the alarm flags are cleared over
-// I2C. `await_ready()` reports the pin's level as well as the latch, so an
-// alarm that was already asserted before anybody started waiting -- during a
-// reflash, say -- is not lost to the edge-triggered interrupt.
-class Alarm : public picoro::GPIOSubscriber {
-public:
-  struct Options {
-    async_context_t* ctx;
-    unsigned gpio_pin;
-  };
-
-  explicit Alarm(Options options);
-
-  Result handle_events(std::span<const picoro::GPIOEvent> events) override;
-
-  bool await_ready();
-  void await_suspend(std::coroutine_handle<>);
-  void await_resume();
-
-private:
-  unsigned gpio;
-  bool pending;
-  std::coroutine_handle<> continuation;
-};
 
 class DS3231 {
 public:

@@ -1,7 +1,5 @@
 #include <ds3231.h>
 
-#include <hardware/gpio.h>
-
 #include <cstring>
 #include <utility>
 
@@ -51,42 +49,6 @@ int day_of_week(int year, int month, int day) {
 }
 
 }  // namespace
-
-Alarm::Alarm(Options options)
-: gpio(options.gpio_pin), pending(false) {
-  gpio_set_function(gpio, GPIO_FUNC_SIO);
-  gpio_set_dir(gpio, GPIO_IN);
-  gpio_pull_up(gpio);
-
-  picoro::gpio_subscribe(options.ctx, gpio, *this);
-}
-
-Alarm::Result Alarm::handle_events(std::span<const picoro::GPIOEvent> events) {
-  for (const picoro::GPIOEvent& event : events) {
-    if (!(event.mask & GPIO_IRQ_EDGE_FALL)) {
-      continue;
-    }
-    if (auto coro = continuation) {
-      pending = false;
-      continuation = std::coroutine_handle<>();
-      coro.resume();
-    } else {
-      pending = true;
-    }
-  }
-  return keep_me;
-}
-
-bool Alarm::await_ready() {
-  return std::exchange(pending, false) || !gpio_get(gpio);
-}
-
-void Alarm::await_suspend(std::coroutine_handle<> then) {
-  continuation = then;
-}
-
-void Alarm::await_resume() {
-}
 
 DS3231::DS3231(Options options)
 : options(options) {

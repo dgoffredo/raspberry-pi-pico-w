@@ -462,12 +462,9 @@ picoro::Coroutine<bool> startMeasuring(picoline::Console& console,
 
 }  // namespace
 
-enum WakeBit { alarm_bit = 0, vbus_bit = 1 };
-
 picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console,
                                                   DS3231& clock, Timezone& timezone,
-                                                  Display& display,
-                                                  picoro::AwaitMux& alarm_or_vbus_edge) {
+                                                  Display& display) {
   picoro::sensirion::SCD4x scd41{ctx};
   scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
 
@@ -518,6 +515,8 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
   gpio_set_dir(peripherals.ds3231_alarm_gpio, GPIO_IN);
   gpio_pull_up(peripherals.ds3231_alarm_gpio);
 
+  enum { alarm_bit = 0, vbus_bit = 1 };
+  picoro::AwaitMux alarm_or_vbus_edge(ctx);
   // INT/SQW is open drain: it goes low when the alarm fires and stays low until
   // the flags are cleared over I2C. A level trigger is the honest reading of
   // that, and it fires the moment it is armed if the pin is already low, so an
@@ -660,7 +659,6 @@ int main() {
   // It makes no difference to anybody outside of `main()`.
   static async_context_poll_t context = {};
   static async_context_t *const ctx = &context.core;
-  static picoro::AwaitMux alarm_or_vbus_edge(ctx);
   static Display display;
   static DS3231 realtime_clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
   static Timezone timezone;
@@ -741,33 +739,13 @@ int main() {
       PICO_DEFAULT_WS2812_POWER_PIN,
   };
 
-  // INT/SQW is open drain and stays low until the alarm flags are cleared over
-  // I2C, so its falling edge can be missed but its level cannot.
-  static const picoro::dormant::Trigger extra_dormant_triggers[] = {
-      {peripherals.ds3231_alarm_gpio, GPIO_IRQ_LEVEL_LOW},
-  };
-
   picoro::run_event_loop(ctx,
     picoro::EventLoopOptions{
       .keep_alive_gpios = keep_alive_gpios,
-      .extra_dormant_triggers = extra_dormant_triggers,
-      .dormant_state_permitted = [] {
-        if (currentPowerSource() == PowerSource::usb) {
-          return false;
-        }
-        if (!gpio_get(peripherals.ds3231_alarm_gpio)) {
-          // Asserted while nobody was waiting on it. Hand it over and stay
-          // awake; going dormant here would be waiting for an edge that has
-          // already happened.
-          alarm_or_vbus_edge.notify(alarm_bit);
-          return false;
-        }
-        return true;
-      },
+      .dormant_state_permitted = [] { return currentPowerSource() == PowerSource::battery; },
     },
     display_server(console, eink, display),
-    monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display,
-                              alarm_or_vbus_edge),
+    monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
     monitor_power(ctx, console),
     monitor_font_button(ctx, console, store, timezone, display));
