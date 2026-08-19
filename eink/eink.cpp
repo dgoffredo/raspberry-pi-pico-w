@@ -81,17 +81,14 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
 
 enum class PowerSource { usb, battery };
 
-PowerSource currentPowerSource() {
-  // one-time initialization of the pin, then just return whether the pin is high or low
-  const static unsigned vbus_sense_gpio = []() {
-    const unsigned gpio = peripherals.vbus_sense_gpio;
-    gpio_set_function(gpio, GPIO_FUNC_SIO);
-    gpio_set_dir(gpio, GPIO_IN);
-    gpio_set_pulls(gpio, false, false); // pulled neither up nor down
-    return gpio;
-  }();
+void init_vbus_sense() {
+  gpio_set_function(peripherals.vbus_sense_gpio, GPIO_FUNC_SIO);
+  gpio_set_dir(peripherals.vbus_sense_gpio, GPIO_IN);
+  gpio_set_pulls(peripherals.vbus_sense_gpio, false, false); // pulled neither up nor down
+}
 
-  return gpio_get(vbus_sense_gpio) ? PowerSource::usb : PowerSource::battery;
+PowerSource currentPowerSource() {
+  return gpio_get(peripherals.vbus_sense_gpio) ? PowerSource::usb : PowerSource::battery;
 }
 
 void save_settings(picoline::Console& console, SettingsStore& store, const Timezone& timezone,
@@ -514,7 +511,16 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     }
   }
 
-  Alarm alarm({.ctx = ctx, .gpio_pin = peripherals.ds3231_alarm_gpio});
+  gpio_set_function(peripherals.ds3231_alarm_gpio, GPIO_FUNC_SIO);
+  gpio_set_dir(peripherals.ds3231_alarm_gpio, GPIO_IN);
+  gpio_pull_up(peripherals.ds3231_alarm_gpio);
+
+  enum { alarm_bit = 0, vbus_bit = 1 };
+  picoro::AwaitMux alarm_or_vbus_edge(ctx);
+  picoro::GPIOAwaitSource on_alarm(alarm_or_vbus_edge, alarm_bit,
+                                   peripherals.ds3231_alarm_gpio, GPIO_IRQ_EDGE_FALL);
+  picoro::GPIOAwaitSource on_vbus(alarm_or_vbus_edge, vbus_bit, peripherals.vbus_sense_gpio,
+                                  GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
 
   for (;;) {
     colored_status_led_set_on_with_color(
@@ -566,8 +572,6 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     if (const PowerSource latest = currentPowerSource(); latest != source) {
       source = latest;
       console.printf("power: now on %s\n", source == PowerSource::usb ? "USB" : "battery");
-      // stop_periodic_measurement() already waits out the sensor's 500 ms
-      // command time, so the start below is safe to issue immediately.
       co_await scd41.stop_periodic_measurement();
       co_await startMeasuring(console, scd41, source);
     }
@@ -591,7 +595,14 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     }
 
     colored_status_led_set_state(false);
-    co_await alarm;
+
+    if (!gpio_get(peripherals.ds3231_alarm_gpio)) {
+      alarm_or_vbus_edge.notify(alarm_bit);
+    }
+    const std::uint32_t woke_by = co_await alarm_or_vbus_edge;
+    if (woke_by & (1u << vbus_bit)) {
+      console.printf("power: VBUS changed\n");
+    }
   }
 }
 
@@ -646,6 +657,7 @@ int main() {
   static adafruit::ThinkInk_420_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   init_i2c_bus(peripherals.sht45_ds3231_scd41_bus);
+  init_vbus_sense();
 
   // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
   // flashes it while the panel is being driven.
