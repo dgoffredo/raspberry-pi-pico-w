@@ -462,9 +462,12 @@ picoro::Coroutine<bool> startMeasuring(picoline::Console& console,
 
 }  // namespace
 
+enum WakeBit { alarm_bit = 0, vbus_bit = 1 };
+
 picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console,
                                                   DS3231& clock, Timezone& timezone,
-                                                  Display& display) {
+                                                  Display& display,
+                                                  picoro::AwaitMux& alarm_or_vbus_edge) {
   picoro::sensirion::SCD4x scd41{ctx};
   scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
 
@@ -515,8 +518,6 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
   gpio_set_dir(peripherals.ds3231_alarm_gpio, GPIO_IN);
   gpio_pull_up(peripherals.ds3231_alarm_gpio);
 
-  enum { alarm_bit = 0, vbus_bit = 1 };
-  picoro::AwaitMux alarm_or_vbus_edge(ctx);
   // INT/SQW is open drain: it goes low when the alarm fires and stays low until
   // the flags are cleared over I2C. A level trigger is the honest reading of
   // that, and it fires the moment it is armed if the pin is already low, so an
@@ -628,7 +629,11 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
   adc_gpio_init(bat_sense_gpio);
   adc_select_input(2);
 
-  for (;; co_await picoro::sleep_for(ctx, std::chrono::seconds(2))) {
+  picoro::AwaitMux vbus_edge(ctx);
+  picoro::GPIOAwaitSource on_vbus(vbus_edge, 0, peripherals.vbus_sense_gpio,
+                                  GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
+
+  for (;; co_await vbus_edge) {
     if (currentPowerSource() == PowerSource::usb) {
       console.printf("USB is connected\n");
       // colored_status_led_set_state(false);
@@ -655,6 +660,7 @@ int main() {
   // It makes no difference to anybody outside of `main()`.
   static async_context_poll_t context = {};
   static async_context_t *const ctx = &context.core;
+  static picoro::AwaitMux alarm_or_vbus_edge(ctx);
   static Display display;
   static DS3231 realtime_clock({.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index)});
   static Timezone timezone;
@@ -718,9 +724,50 @@ int main() {
   }
   */
 
+  // Not the wake pins: those are the ones with GPIO subscribers, and the event
+  // loop already knows them.
+  static const unsigned keep_alive_gpios[] = {
+      peripherals.sht45_ds3231_scd41_bus.sda_gpio,
+      peripherals.sht45_ds3231_scd41_bus.scl_gpio,
+      peripherals.display.sck_gpio,
+      peripherals.display.mosi_gpio,
+      peripherals.display.chip_select_gpio,
+      peripherals.display.data_command_gpio,
+      peripherals.display.reset_gpio,
+      peripherals.display.busy_gpio,
+      peripherals.vbat_sense_gpio,
+      PICO_DEFAULT_LED_PIN,
+      PICO_DEFAULT_WS2812_PIN,
+      PICO_DEFAULT_WS2812_POWER_PIN,
+  };
+
+  // INT/SQW is open drain and stays low until the alarm flags are cleared over
+  // I2C, so its falling edge can be missed but its level cannot.
+  static const picoro::dormant::Trigger extra_dormant_triggers[] = {
+      {peripherals.ds3231_alarm_gpio, GPIO_IRQ_LEVEL_LOW},
+  };
+
   picoro::run_event_loop(ctx,
+    picoro::EventLoopOptions{
+      .keep_alive_gpios = keep_alive_gpios,
+      .extra_dormant_triggers = extra_dormant_triggers,
+      .dormant_state_permitted = [] {
+        if (currentPowerSource() == PowerSource::usb) {
+          return false;
+        }
+        if (!gpio_get(peripherals.ds3231_alarm_gpio)) {
+          // Asserted while nobody was waiting on it. Hand it over and stay
+          // awake; going dormant here would be waiting for an edge that has
+          // already happened.
+          alarm_or_vbus_edge.notify(alarm_bit);
+          return false;
+        }
+        return true;
+      },
+    },
     display_server(console, eink, display),
-    monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display),
+    monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display,
+                              alarm_or_vbus_edge),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
     monitor_power(ctx, console),
     monitor_font_button(ctx, console, store, timezone, display));
