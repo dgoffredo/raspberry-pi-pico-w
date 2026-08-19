@@ -415,38 +415,6 @@ void init_i2c_bus(const Peripherals::I2CBus& bus) {
   gpio_pull_up(bus.scl_gpio);
 }
 
-}  // namespace
-
-picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& console,
-                                      DS3231& clock, Timezone& timezone, Display& display) {
-  // Do this before subscribing to the pin, so that a stale alarm flag isn't
-  // holding INT/SQW low when the edge interrupt is armed.
-  if (!clock.configurePerMinuteAlarm()) {
-    console.printf("ds3231: cannot configure the per-minute alarm\n");
-  }
-
-  Alarm alarm({.ctx = ctx, .gpio_pin = peripherals.ds3231_alarm_gpio});
-
-  for (;;) {
-    DS3231::Datetime now;
-    if (!clock.readTime(&now)) {
-      console.printf("ds3231: cannot read the time\n");
-    } else {
-      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
-                  now.hour, now.minute, now.second);
-      show_local_time(timezone, display, now);
-    }
-
-    co_await alarm;
-
-    if (!clock.clearAlarmFlags()) {
-      console.printf("ds3231: cannot acknowledge the alarm\n");
-    }
-  }
-}
-
-namespace {
-
 // The wake cadence, and with it the SCD41's measurement mode. The two are
 // chosen together because the sensor's own intervals happen to match: normal
 // periodic measurement produces a reading every 5 s, low power every 30 s, so
@@ -627,85 +595,6 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
   }
 }
 
-picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console& console, Display& display) {
-  picoro::sensirion::SCD4x scd41{ctx};
-  scd41.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
-
-  picoro::sensirion::SHT4x sht45{ctx};
-  sht45.device.instance = I2C_INSTANCE(peripherals.sht45_ds3231_scd41_bus.i2c_index);
-
-  {
-    std::uint32_t serial;
-    if (const int rc = co_await sht45.read_serial_number(&serial)) {
-      console.printf("sht45: cannot read serial number: error %d\n", rc);
-    } else {
-      console.printf("sht45: serial number 0x%x\n", int(serial));
-    }
-  }
-
-  // The SCD4x datasheet asks for 1000 ms after power-up before any command.
-  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
-
-  // A reflash doesn't power-cycle the SCD41, so it may still be measuring from
-  // the previous run. While it is, it rejects everything but a handful of
-  // commands, so stop first. An error here just means it wasn't measuring.
-  co_await scd41.stop_periodic_measurement();
-
-  {
-    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(10)); // maybe it helps
-    std::uint16_t serial0 = 0, serial1 = 0, serial2 = 0;
-    if (const int rc = co_await scd41.get_serial_number(&serial0, &serial1, &serial2)) {
-      console.printf("scd41: cannot read serial number: error %d\n", rc);
-    } else {
-      console.printf("scd41: serial number %04x%04x%04x\n", serial0, serial1, serial2);
-    }
-  }
-
-  if (const int rc = co_await scd41.start_periodic_measurement()) {
-    console.printf("scd41: cannot start periodic measurement: error %d\n", rc);
-    co_return;
-  }
-
-  for (;;) {
-    co_await picoro::sleep_for(ctx, std::chrono::seconds(5));
-
-    bool updated = false;
-
-    bool ready = false;
-    if (const int rc = co_await scd41.get_data_ready_flag(&ready)) {
-      console.printf("scd41: cannot query data-ready: error %d\n", rc);
-    } else if (ready) {
-      std::uint16_t co2_ppm = 0;
-      std::int32_t temperature_m_deg_c = 0;
-      std::int32_t humidity_m_percent = 0;
-      if (const int rc = co_await scd41.read_measurement(&co2_ppm, &temperature_m_deg_c,
-                                                          &humidity_m_percent)) {
-        console.printf("scd41: cannot read measurement: error %d\n", rc);
-      } else {
-        console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
-                    temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
-        display.co2_ppm = co2_ppm;
-        updated = true;
-      }
-    }
-
-    float celsius = 0;
-    float humidity_percent = 0;
-    if (const int rc = co_await sht45.measure(&celsius, &humidity_percent)) {
-      console.printf("sht45: cannot read measurement: error %d\n", rc);
-    } else {
-      console.printf("sht45: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
-      display.temperature.celsius = celsius;
-      display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
-      updated = true;
-    }
-
-    if (updated) {
-      display.notifyOfUpdate();
-    }
-  }
-}
-
 picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& console) {
   const unsigned red_led_pin = 13;
   gpio_set_function(red_led_pin, GPIO_FUNC_SIO);
@@ -808,8 +697,6 @@ int main() {
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
-    // monitor_clock(ctx, console, realtime_clock, timezone, display),
-    // monitor_sensors(ctx, console, display),
     monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
     monitor_power(ctx, console),
