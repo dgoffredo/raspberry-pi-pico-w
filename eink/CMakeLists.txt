@@ -71,14 +71,14 @@ add_library(acetimec STATIC
 target_include_directories(acetimec SYSTEM PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
 
-add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
 #
 # picoro/src/dormant.cpp is deliberately not in this list: it leans on SDK
 # macros (fixed_bitset_init and friends) that are GCC statement expressions,
 # which -pedantic rejects.
-set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
+set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # Two frames are over the 1 KB line already and known to be fine: `main`, which

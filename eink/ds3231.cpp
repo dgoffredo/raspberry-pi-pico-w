@@ -50,6 +50,25 @@ int day_of_week(int year, int month, int day) {
 
 }  // namespace
 
+std::uint32_t unix_time(const DS3231::Datetime& when) {
+  // Howard Hinnant's days_from_civil, with the epoch shifted from 0000-03-01 to
+  // 1970-01-01. Correct for any proleptic Gregorian date; this clock only does
+  // 1900 to 2099.
+  int year = when.year;
+  const unsigned month = static_cast<unsigned>(when.month);
+  const unsigned day = static_cast<unsigned>(when.day);
+  year -= month <= 2;
+  const int era = (year >= 0 ? year : year - 399) / 400;
+  const unsigned year_of_era = static_cast<unsigned>(year - era * 400);
+  const unsigned day_of_year = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+  const unsigned day_of_era =
+      year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+  const std::int32_t days = era * 146097 + static_cast<int>(day_of_era) - 719468;
+
+  return static_cast<std::uint32_t>(days * 86400 + when.hour * 3600 + when.minute * 60 +
+                                    when.second);
+}
+
 DS3231::DS3231(Options options)
 : options(options) {
 }

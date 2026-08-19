@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""Pull battery-voltage statistics off the eink box and write them as CSV.
+
+Talks to the picoline console on a USB CDC port, issues `dump battery flash`
+or `dump battery memory`, and keeps only the lines that look like records --
+the console is a shared channel with a prompt, an echo of what we typed, and
+whatever the sensor coroutines feel like printing, so everything else is
+noise. Each record line carries its own CRC and index, and the dump ends with
+a CRC over all of them; a gap or a bad CRC is an error, not a warning.
+
+Standard library only, on purpose: no pyserial to install.
+"""
+
+import argparse
+import csv
+import datetime
+import os
+import re
+import select
+import struct
+import sys
+import termios
+import tty
+
+ANSI = re.compile(rb"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+# Unanchored on purpose. A prompt redraw is "\x1b[2K\reink> " with no newline
+# after it, so the next thing the device prints shares a line with it; matching
+# from the start of the line would drop that record. The CRC is what says a
+# match is real.
+BEGIN = re.compile(rb"bstat begin (\w+) (\d+) (\d+)")
+RECORD = re.compile(rb"bstat (\d{6}) ([0-9a-f]{32}) ([0-9a-f]{4})")
+END = re.compile(rb"bstat end (\d+) ([0-9a-f]{4})")
+
+RECORD_FORMAT = "<IffHH"  # when, mean, stddev, min, max
+assert struct.calcsize(RECORD_FORMAT) == 16
+
+
+def crc16(data, crc=0xFFFF):
+    """CRC-16/CCITT-FALSE, matching the device."""
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+class Port:
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        self.saved = termios.tcgetattr(self.fd)
+        tty.setraw(self.fd)
+        termios.tcflush(self.fd, termios.TCIOFLUSH)
+        self.buffer = b""
+
+    def close(self):
+        termios.tcsetattr(self.fd, termios.TCSANOW, self.saved)
+        os.close(self.fd)
+
+    def write_line(self, text):
+        os.write(self.fd, text.encode() + b"\r")
+
+    def read_line(self, timeout):
+        """One line, or None if nothing arrived within `timeout` seconds.
+
+        A carriage return ends a line as surely as a newline does: the console
+        uses a bare "\r" to return to the start of the line when it redraws its
+        prompt.
+        """
+        while True:
+            ends = [at for at in (self.buffer.find(b"\n"), self.buffer.find(b"\r")) if at >= 0]
+            if ends:
+                at = min(ends)
+                line = self.buffer[:at]
+                self.buffer = self.buffer[at + 1:]
+                return ANSI.sub(b"", line)
+            ready, _, _ = select.select([self.fd], [], [], timeout)
+            if not ready:
+                return None
+            chunk = os.read(self.fd, 4096)
+            if not chunk:
+                return None
+            self.buffer += chunk
+
+
+def collect(port, command, timeout, progress):
+    port.write_line(command)
+
+    total = first = None
+    records = []
+    whole = 0xFFFF
+    while True:
+        line = port.read_line(timeout)
+        if line is None:
+            raise SystemExit(f"timed out after {timeout}s waiting for the device")
+
+        if total is None:
+            begin = BEGIN.search(line)
+            if begin:
+                total, first = int(begin.group(2)), int(begin.group(3))
+                if progress:
+                    print(f"{total} records available, dumping from {first}",
+                          file=sys.stderr)
+            continue
+
+        match = RECORD.search(line)
+        if match:
+            index, payload, want = int(match.group(1)), bytes.fromhex(
+                match.group(2).decode()), int(match.group(3), 16)
+            if index != len(records):
+                raise SystemExit(
+                    f"gap in the dump: expected record {len(records)}, got {index}")
+            got = crc16(payload)
+            if got != want:
+                raise SystemExit(f"record {index}: crc {got:04x}, expected {want:04x}")
+            whole = crc16(payload, whole)
+            records.append(payload)
+            if progress and len(records) % 1000 == 0:
+                print(f"{len(records)} records", file=sys.stderr)
+            continue
+
+        done = END.search(line)
+        if done:
+            count, want = int(done.group(1)), int(done.group(2), 16)
+            if count != len(records):
+                raise SystemExit(f"expected {count} records, kept {len(records)}")
+            if whole != want:
+                raise SystemExit(f"whole-dump crc {whole:04x}, expected {want:04x}")
+            return first, records
+        # Anything else is console noise, and is meant to be ignored.
+
+
+def write_csv(stream, first, records, vref, divider):
+    volts_per_code = vref / 4096.0 * divider
+    writer = csv.writer(stream)
+    writer.writerow([
+        "index", "unix_time", "iso_time", "mean_code", "stddev_code", "min_code",
+        "max_code", "mean_volts", "stddev_volts", "min_volts", "max_volts",
+    ])
+    for offset, payload in enumerate(records):
+        when, mean, stddev, low, high = struct.unpack(RECORD_FORMAT, payload)
+        iso = datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat()
+        writer.writerow([
+            first + offset, when, iso,
+            f"{mean:.4f}", f"{stddev:.4f}", low, high,
+            f"{mean * volts_per_code:.5f}", f"{stddev * volts_per_code:.5f}",
+            f"{low * volts_per_code:.5f}", f"{high * volts_per_code:.5f}",
+        ])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", default="/dev/ttyACM0")
+    parser.add_argument("--source", choices=("flash", "memory"), default="flash")
+    parser.add_argument("--count", type=int, default=None,
+                        help="how many of the most recent records; default all")
+    parser.add_argument("--output", default="-", help="CSV file, or - for stdout")
+    parser.add_argument("--vref", type=float, default=3.3,
+                        help="ADC reference in volts (default 3.3)")
+    parser.add_argument("--divider", type=float, default=2.0,
+                        help="divider ratio on the sense pin (default 2.0)")
+    parser.add_argument("--timeout", type=float, default=15.0,
+                        help="seconds of silence before giving up")
+    parser.add_argument("--quiet", action="store_true")
+    args = parser.parse_args()
+
+    command = f"dump battery {args.source}"
+    if args.count is not None:
+        command += f" {args.count}"
+
+    port = Port(args.port)
+    try:
+        first, records = collect(port, command, args.timeout, not args.quiet)
+    finally:
+        port.close()
+
+    if args.output == "-":
+        write_csv(sys.stdout, first, records, args.vref, args.divider)
+    else:
+        with open(args.output, "w", newline="") as stream:
+            write_csv(stream, first, records, args.vref, args.divider)
+        if not args.quiet:
+            print(f"{len(records)} records -> {args.output}", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

@@ -7,6 +7,7 @@
 #include <picoline.h>
 #include <settings.h>
 #include <timezone.h>
+#include <vbat.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 #include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
@@ -249,6 +250,55 @@ bool parse_datetime(std::string_view text, DS3231::Datetime* when) {
          when->hour <= 23 && when->minute <= 59 && when->second <= 59;
 }
 
+// CRC-16/CCITT-FALSE, over the bytes of one record and over all of them.
+std::uint16_t crc16(const std::uint8_t* data, std::size_t size, std::uint16_t crc = 0xffff) {
+  for (std::size_t i = 0; i < size; ++i) {
+    crc ^= std::uint16_t(data[i]) << 8;
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc & 0x8000) ? std::uint16_t((crc << 1) ^ 0x1021) : std::uint16_t(crc << 1);
+    }
+  }
+  return crc;
+}
+
+// Print `count` records, newest last, as lines that a reader can pick out of
+// whatever else lands on this console meanwhile -- the sensor coroutines keep
+// printing throughout, and a full dump takes minutes. Every line carries its
+// own index and CRC, so interleaved text can be dropped and gaps detected; the
+// trailing CRC covers the lot.
+template <typename At>
+void dump_records(picoline::Console& console, const char* source, std::size_t total,
+                  std::size_t count, At&& at) {
+  if (count > total) {
+    count = total;
+  }
+  const std::size_t first = total - count;
+
+  const auto guard = console.hidePrompt();
+  std::printf("bstat begin %s %u %u\n", source, unsigned(total), unsigned(first));
+
+  std::uint16_t whole = 0xffff;
+  for (std::size_t i = 0; i < count; ++i) {
+    const vbat::Record& record = at(first + i);
+    std::uint8_t bytes[sizeof(vbat::Record)];
+    std::memcpy(bytes, &record, sizeof bytes);
+
+    char hex[2 * sizeof bytes + 1];
+    for (std::size_t b = 0; b < sizeof bytes; ++b) {
+      static constexpr char digits[] = "0123456789abcdef";
+      hex[2 * b] = digits[bytes[b] >> 4];
+      hex[2 * b + 1] = digits[bytes[b] & 0xf];
+    }
+    hex[sizeof hex - 1] = '\0';
+
+    whole = crc16(bytes, sizeof bytes, whole);
+    std::printf("bstat %06u %s %04x\n", unsigned(i), hex,
+                unsigned(crc16(bytes, sizeof bytes)));
+  }
+
+  std::printf("bstat end %u %04x\n", unsigned(count), unsigned(whole));
+}
+
 void print_help(picoline::Console& console) {
   console.printf(
     "help                   show this message\n"
@@ -267,7 +317,12 @@ void print_help(picoline::Console& console) {
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
     "bootsel\n"
-    "bootselect             reboot into BOOTSEL mode for flashing\n");
+    "bootselect             reboot into BOOTSEL mode for flashing\n"
+    "show battery           how many battery samples are stored, and where\n"
+    "dump battery flash [n] print the last n records from flash, default all\n"
+    "dump battery memory [n]  the same from the sliding window in memory\n"
+    "clear battery flash    erase the whole battery statistics region, slowly\n"
+    "clear battery memory   forget the sliding window\n");
 }
 
 void print_settings(picoline::Console& console, SettingsStore& store, Timezone& timezone,
@@ -313,8 +368,51 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_font = "set font ";
   constexpr std::string_view set_rotation = "set rotation ";
 
+  constexpr std::string_view dump_battery_flash = "dump battery flash";
+  constexpr std::string_view dump_battery_memory = "dump battery memory";
+
+  // An optional record count after either dump command: how many of the most
+  // recent to print. Absent means all of them.
+  const auto trailing_count = [](std::string_view rest, std::size_t whole_thing) {
+    while (!rest.empty() && rest.front() == ' ') {
+      rest.remove_prefix(1);
+    }
+    if (rest.empty()) {
+      return whole_thing;
+    }
+    std::size_t count = 0;
+    for (const char digit : rest) {
+      if (digit < '0' || digit > '9') {
+        return whole_thing;
+      }
+      count = count * 10 + std::size_t(digit - '0');
+    }
+    return count;
+  };
+
   if (line == "help" || line == "?") {
     print_help(console);
+  } else if (line == "show battery") {
+    console.printf("battery: %u records in flash of %u (%s), %u in memory of %u, %u dropped\n",
+                   unsigned(vbat::flash_size()), unsigned(vbat::flash_capacity()),
+                   vbat::flash_is_full() ? "full" : "room to grow",
+                   unsigned(vbat::memory_size()), unsigned(vbat::memory_capacity()),
+                   unsigned(vbat::memory_dropped()));
+  } else if (line.starts_with(dump_battery_flash)) {
+    dump_records(console, "flash", vbat::flash_size(),
+                 trailing_count(line.substr(dump_battery_flash.size()), vbat::flash_size()),
+                 [](std::size_t i) -> const vbat::Record& { return vbat::flash_at(i); });
+  } else if (line.starts_with(dump_battery_memory)) {
+    dump_records(console, "memory", vbat::memory_size(),
+                 trailing_count(line.substr(dump_battery_memory.size()), vbat::memory_size()),
+                 [](std::size_t i) -> const vbat::Record& { return vbat::memory_at(i); });
+  } else if (line == "clear battery flash") {
+    console.printf("erasing 4 MiB; this takes a while\n");
+    console.printf(vbat::flash_clear() ? "battery statistics erased\n"
+                                       : "unable to erase the battery statistics\n");
+  } else if (line == "clear battery memory") {
+    vbat::memory_clear();
+    console.printf("sliding window forgotten\n");
   } else if (line == "show settings") {
     print_settings(console, store, timezone, display);
   } else if (line == "clear settings") {
@@ -533,12 +631,22 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     colored_status_led_set_on_with_color(
         PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
     DS3231::Datetime now;
-    if (!clock.readTime(&now)) {
+    const bool time_is_good = clock.readTime(&now);
+    if (!time_is_good) {
       console.printf("ds3231: cannot read the time\n");
     } else {
       console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
                      now.hour, now.minute, now.second);
       show_local_time(timezone, display, now);
+    }
+
+    // On the tick, on battery, and only then: a periodic timer of its own would
+    // keep the event loop from ever being idle, and there is nothing to learn
+    // about a discharge curve while the thing is plugged in.
+    if (time_is_good && currentPowerSource() == PowerSource::battery) {
+      if (!vbat::append(vbat::measure(unix_time(now)))) {
+        console.printf("battery: cannot write the statistics to flash\n");
+      }
     }
 
     bool updated = false;
@@ -625,11 +733,6 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
   gpio_set_dir(red_led_pin, GPIO_OUT);
   gpio_put(red_led_pin, 1);   // LED on
 
-  const unsigned bat_sense_gpio = peripherals.vbat_sense_gpio;
-  adc_init();
-  adc_gpio_init(bat_sense_gpio);
-  adc_select_input(2);
-
   picoro::AwaitMux vbus_edge(ctx);
   picoro::GPIOAwaitSource on_vbus(vbus_edge, 0, peripherals.vbus_sense_gpio,
                                   GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
@@ -646,10 +749,13 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
       gpio_put(red_led_pin, 0);
     }
 
-    // 12-bit conversion, assume max value == ADC_VREF == 3.3 V
-    const float conversion_factor = 3.3f / (1 << 12);
-    const uint16_t result = adc_read();
-    console.printf("Raw value: 0x%03x, voltage: %f V, compensating for divider: %f V\n", result, result * conversion_factor, result * conversion_factor * 2);
+    // 12-bit conversion, assume max value == ADC_VREF == 3.3 V, and the sense
+    // pin sits on a 1:1 divider.
+    const vbat::Record sample = vbat::measure(0);
+    const float volts = sample.mean * (3.3f / (1 << 12)) * 2;
+    console.printf("battery: %.3f V (mean code %.2f, sd %.2f, min %hu, max %hu)\n",
+                   double(volts), double(sample.mean), double(sample.stddev), sample.min,
+                   sample.max);
   }
 }
 
@@ -675,6 +781,9 @@ int main() {
 
   init_i2c_bus(peripherals.sht45_ds3231_scd41_bus);
   init_vbus_sense();
+  if (!vbat::init()) {
+    std::printf("the program image overlaps the battery statistics region; not logging\n");
+  }
 
   // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
   // flashes it while the panel is being driven.

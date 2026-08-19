@@ -58,3 +58,7 @@ private:
 
   Options options;
 };
+
+// Seconds since 1970-01-01T00:00:00Z. `when` is interpreted as UTC, which is
+// what this clock is kept in; `day_of_week` is ignored.
+std::uint32_t unix_time(const DS3231::Datetime& when);
