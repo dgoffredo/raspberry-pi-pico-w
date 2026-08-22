@@ -99,6 +99,21 @@ class EPD : public GFX {
     return inkmode;
   }
 
+  // Select the ink mode -- how many tones a pixel can hold, and hence which
+  // init sequence, waveform, buffer layout and color table the panel uses.
+  //
+  // This is bookkeeping only: nothing is sent to the panel, since `powerUp()`
+  // resets it and resends all of that at the next `display()` anyway. It is
+  // therefore safe to call between drawing operations, and it must be called
+  // *before* whatever it is meant to affect is drawn -- `drawPixel` maps a
+  // color onto the RAM banks as it goes, so pixels already in the framebuffer
+  // keep the encoding of the mode that was in force when they were drawn.
+  //
+  // A panel that has only the one ink mode has nothing to do but record it.
+  virtual void setInkMode(thinkinkmode_t mode) {
+    inkmode = mode;
+  }
+
  protected:
   void writeRAMFramebufferToEPD(uint8_t* buffer, uint32_t buffer_size,
                                 uint8_t EPDlocation, bool invertdata = false);

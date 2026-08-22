@@ -3,7 +3,7 @@
 #include <fonts.h>
 #include <picoline.h>
 
-#include <adafruit/GFX.h>
+#include <adafruit/EPD.h>
 #include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
 
 #include <libschrift/schrift.h>
@@ -61,9 +61,19 @@ public:
     // rotation puts it the right way up (see `kUprightRotation`), applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
     bool upside_down;
+    // How a custom message wants what it just drew put onto the glass: a
+    // differential update of only the pixels that changed (no flash, but it
+    // ghosts over whatever was there before), or a flushing full refresh.
     enum class Refresh { partial, full };
+
+    // Draws the screen and says how to refresh it.
+    //
+    // A message may call `eink.setInkMode` first, to draw in something other
+    // than mono -- `banner_message` draws in four-level grayscale. Only mono
+    // has a differential update, so a message that does this must ask for a
+    // full refresh; `display_server` puts the panel back into mono afterwards.
     using CustomMessage =
-        std::function<Refresh(adafruit::GFX& eink, const FontInfo& font_info, SFT_Font* font)>;
+        std::function<Refresh(adafruit::EPD& eink, const FontInfo& font_info, SFT_Font* font)>;
 
     void setCustomMessage(CustomMessage message);
     void clearCustomMessage();

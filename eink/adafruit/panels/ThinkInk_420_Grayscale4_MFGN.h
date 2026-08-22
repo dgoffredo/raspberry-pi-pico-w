@@ -89,6 +89,19 @@ class ThinkInk_420_Grayscale4_MFGN : public SSD1683 {
   picoro::Coroutine<void> begin(thinkinkmode_t mode = THINKINK_MONO) {
     co_await SSD1683::begin();
 
+    setInkMode(mode);
+
+    // Landscape: 400 wide by 300 tall.
+    setRotation(1);
+    default_refresh_delay = 9000;
+
+    co_await powerDown();
+  }
+
+  // Everything that distinguishes the two ink modes -- and nothing that does
+  // not, so a caller can switch modes mid-drawing without disturbing the
+  // rotation or having to `co_await` anything. See `EPD::setInkMode`.
+  void setInkMode(thinkinkmode_t mode) override {
     inkmode = mode; // Preserve ink mode for ImageReader or others
 
     if (mode == THINKINK_GRAYSCALE4) {
@@ -121,15 +134,14 @@ class ThinkInk_420_Grayscale4_MFGN : public SSD1683 {
       layer_colors[EPD_LIGHT] = 0b00;
       layer_colors[EPD_DARK] = 0b01;
 
+      // No LUT of our own: the update value below fetches the panel's, and
+      // leaving the grayscale one installed would upload 227 bytes for
+      // nothing on the way back from THINKINK_GRAYSCALE4.
+      _epd_lut_code = nullptr;
+
       // Load temperature, load the OTP waveform, display.
       _display_update_val = 0xF7;
     }
-
-    // Landscape: 400 wide by 300 tall.
-    setRotation(1);
-    default_refresh_delay = 9000;
-
-    co_await powerDown();
   }
 };
 

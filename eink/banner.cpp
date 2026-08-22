@@ -8,7 +8,13 @@
 
 namespace {
 
-constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
+// The four levels of the panel's grayscale ink mode, lightest first: paper,
+// two intermediate grays, ink. Two bits per pixel, spread across the two RAM
+// banks -- see `ThinkInk_420_Grayscale4_MFGN::begin`. The banner is the one
+// thing on screen and sits there for a long time, so it is worth the flushing
+// grayscale refresh to get antialiased edges instead of a staircase.
+constexpr unsigned gray[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT,
+                             adafruit::EPD_DARK, adafruit::EPD_BLACK};
 
 constexpr char banner_text[] = "Plug me in!";
 
@@ -25,6 +31,12 @@ constexpr double banner_height_fraction = 0.70;
 // the exact box to center. Any starting value works; one near the answer keeps
 // the prediction in its most linear range.
 constexpr double reference_size = 40.0;
+
+// Coverage rounds to the nearest of the four levels. `FontInfo::roundUpThreshold`
+// is deliberately not used here: it is tuned below 0.5 to bolden mono text,
+// which is a fix for having no level between paper and ink. With four levels
+// the partially covered pixels have somewhere to go, so nearest is honest.
+constexpr double banner_round_up_threshold = 0.5;
 
 // The union of every glyph's ink box: what is actually marked on the panel,
 // which is what wants centering. It is narrower than the text's advance width
@@ -48,7 +60,7 @@ InkBox measure(SFT_Font* font, adafruit::GFX& eink, double size,
 
   InkBox box{eink.width(), eink.height(), 0, 0};
   for (const auto& line : dithered_text::render(font, eink.width(), eink.height(), lines,
-                                                mono, [](int, int, unsigned) {}, layout)) {
+                                                gray, [](int, int, unsigned) {}, layout)) {
     for (const auto& [x, y, width, height] : line.boundingBoxes) {
       box.left = std::min(box.left, x);
       box.top = std::min(box.top, y);
@@ -61,8 +73,13 @@ InkBox measure(SFT_Font* font, adafruit::GFX& eink, double size,
 
 }  // namespace
 
-Display::Refresh banner_message(adafruit::GFX& eink, const FontInfo& font_info,
-                                SFT_Font* font) {
+Display::Refresh banner_message(adafruit::EPD& eink, const FontInfo&, SFT_Font* font) {
+  // Before anything is drawn: `drawPixel` encodes a color into the RAM banks
+  // as it goes, so pixels drawn in mono would stay mono whatever happened
+  // afterwards. Nothing reaches the panel here -- the mode picks the init
+  // sequence and waveform that the refresh will send.
+  eink.setInkMode(adafruit::THINKINK_GRAYSCALE4);
+
   eink.fillScreen(adafruit::EPD_WHITE);
 
   dithered_text::Layout layout{
@@ -70,7 +87,7 @@ Display::Refresh banner_message(adafruit::GFX& eink, const FontInfo& font_info,
       .offsetY = 0,
       .extraLeading = 0,
       .dither = false,
-      .roundUpThreshold = font_info.roundUpThreshold,
+      .roundUpThreshold = banner_round_up_threshold,
   };
 
   const InkBox reference = measure(font, eink, reference_size, layout);
@@ -92,14 +109,14 @@ Display::Refresh banner_message(adafruit::GFX& eink, const FontInfo& font_info,
   layout.offsetY = (eink.height() - box.height()) / 2 - box.top;
 
   const dithered_text::TextLine lines[] = {{banner_text, size}};
-  dithered_text::render(font, eink.width(), eink.height(), lines, mono,
+  dithered_text::render(font, eink.width(), eink.height(), lines, gray,
                         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
                         layout);
 
   return Display::Refresh::full;
 }
 
-Display::Refresh blank_message(adafruit::GFX& eink, const FontInfo&, SFT_Font*) {
+Display::Refresh blank_message(adafruit::EPD& eink, const FontInfo&, SFT_Font*) {
   eink.fillScreen(adafruit::EPD_WHITE);
   return Display::Refresh::full;
 }

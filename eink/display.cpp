@@ -211,6 +211,10 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
   bool full_redraw_pending = true;
   int partials_since_full = 0;
+  // Whether the glass still holds something `snapshotDisplayed`'s baseline
+  // describes. A grayscale refresh leaves a picture the mono framebuffer has
+  // no way to express, so nothing may be updated differentially against it.
+  bool baseline_stale = false;
   unsigned custom_message_id = 0;
   unsigned full_refresh_id = 0;
   // `begin` leaves the panel upright, so start out agreeing with it.
@@ -258,12 +262,29 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     if (display.customMessage()) {
       if (custom_changed || font_changed || refresh_requested || rotation_changed) {
         Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
-        if (rotation_changed) {
+
+        // The message is free to draw in another ink mode (the banner draws in
+        // grayscale), which rules out a differential update: only mono has one.
+        const bool grayscale = eink.getMode() != adafruit::THINKINK_MONO;
+        if (refresh == Display::Refresh::partial &&
+            (grayscale || rotation_changed || baseline_stale)) {
+          // A partial over a picture the baseline does not describe ghosts the
+          // old one badly -- and flipping the screen moves every pixel.
           refresh = Display::Refresh::full;
         }
+
         if (refresh == Display::Refresh::full) {
           co_await withPanel(display, eink.display(true));
-          eink.snapshotDisplayed();
+          if (grayscale) {
+            // Put the panel back for the readout. No baseline is taken: what
+            // is on the glass is not a mono picture, and nothing may be
+            // diffed against it until a full refresh replaces it.
+            eink.setInkMode(adafruit::THINKINK_MONO);
+            baseline_stale = true;
+          } else {
+            eink.snapshotDisplayed();
+            baseline_stale = false;
+          }
           partials_since_full = 0;
         } else {
           co_await withPanel(display, eink.displayPartial(true));
@@ -291,9 +312,11 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
       drawReadout(eink, font, *font_info, time, co2_ppm, temperature, humidity_percent);
 
-      if (font_changed || full_redraw_pending || partials_since_full >= kPartialsPerFull) {
+      if (font_changed || full_redraw_pending || baseline_stale ||
+          partials_since_full >= kPartialsPerFull) {
         co_await withPanel(display, eink.display(true));
         eink.snapshotDisplayed();
+        baseline_stale = false;
         partials_since_full = 0;
         full_redraw_pending = false;
       } else {
