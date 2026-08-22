@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Serialize an image into a two-bits-per-pixel constexpr array header.
+
+Two bits per pixel is what the panel itself holds: four gray levels, 0 = paper
+and 3 = ink, the same scale dithered_text.h dithers onto. An image that is
+already quantized to four evenly spaced grays passes through untouched
+(Floyd-Steinberg on an exact level has no error to diffuse), so the dithering
+here is for the convenience of feeding it something that is not.
+
+Scale to the final pixel size BEFORE quantizing -- resampling a quantized
+image blends its levels back into tones that the panel cannot show. That is
+why --width/--height happen first, and why they are the only geometry knobs.
+"""
+
+import argparse
+import os
+import sys
+
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit("image2bit: needs Pillow (apt install python3-pil)")
+
+LEVELS = 4
+STEP = 255.0 / (LEVELS - 1)
+
+
+def quantize(im, dither):
+    """Image -> a list of rows of level indices, 0 (paper) .. 3 (ink)."""
+    # Ink coverage rather than brightness: 0 is bare paper, 255 is solid ink.
+    ink = [255 - p for p in im.convert("L").tobytes()]
+    w, h = im.size
+
+    if dither == "none":
+        return [[min(LEVELS - 1, int(ink[y * w + x] / STEP + 0.5)) for x in range(w)]
+                for y in range(h)]
+
+    # Floyd-Steinberg, serpentine so the error does not drift one way across
+    # the picture and leave a diagonal grain.
+    work = [float(v) for v in ink]
+    out = [[0] * w for _ in range(h)]
+    for y in range(h):
+        left_to_right = y % 2 == 0
+        xs = range(w) if left_to_right else range(w - 1, -1, -1)
+        ahead = 1 if left_to_right else -1
+        for x in xs:
+            old = work[y * w + x]
+            level = max(0, min(LEVELS - 1, int(old / STEP + 0.5)))
+            out[y][x] = level
+            err = old - level * STEP
+            def spread(dx, dy, fraction):
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and ny < h:
+                    work[ny * w + nx] += err * fraction
+            spread(ahead, 0, 7 / 16)
+            spread(-ahead, 1, 3 / 16)
+            spread(0, 1, 5 / 16)
+            spread(ahead, 1, 1 / 16)
+    return out
+
+
+def pack(rows):
+    """Rows of level indices -> bytes, four pixels each, most significant
+    bits first, every row starting on a byte boundary."""
+    data = bytearray()
+    for row in rows:
+        for start in range(0, len(row), 4):
+            quad = row[start:start + 4]
+            byte = 0
+            for i in range(4):
+                byte |= (quad[i] if i < len(quad) else 0) << (6 - 2 * i)
+            data.append(byte)
+    return bytes(data)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--input", required=True)
+    p.add_argument("--output", required=True)
+    p.add_argument("--name", required=True, help="C++ identifier prefix")
+    p.add_argument("--width", type=int, default=0, help="resize before quantizing")
+    p.add_argument("--height", type=int, default=0)
+    p.add_argument("--dither", choices=("floyd-steinberg", "none"), default="floyd-steinberg")
+    args = p.parse_args()
+
+    im = Image.open(args.input)
+    if args.width or args.height:
+        w = args.width or im.width
+        h = args.height or im.height
+        im = im.resize((w, h), Image.LANCZOS)
+
+    rows = quantize(im, args.dither)
+    data = pack(rows)
+    stride = (im.width + 3) // 4
+
+    body = ",\n".join(
+        "    " + ", ".join("0x%02x" % b for b in data[i:i + 16])
+        for i in range(0, len(data), 16))
+
+    with open(args.output + ".tmp", "w") as out:
+        out.write(
+            "// Generated from %s by tools/image2bit.py. Do not edit.\n"
+            "//\n"
+            "// %d x %d, two bits per pixel: 0 = paper, 3 = ink. Four pixels to a\n"
+            "// byte, most significant bits first, %d bytes per row.\n"
+            "inline constexpr int %s_width = %d;\n"
+            "inline constexpr int %s_height = %d;\n"
+            "inline constexpr unsigned char %s_pixels[] = {\n%s\n};\n"
+            % (os.path.basename(args.input), im.width, im.height, stride,
+               args.name, im.width, args.name, im.height, args.name, body))
+    os.replace(args.output + ".tmp", args.output)
+
+
+if __name__ == "__main__":
+    main()

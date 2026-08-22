@@ -26,6 +26,7 @@ endif()
 add_compile_options(-Wall -Werror -Wno-psabi -Wframe-larger-than=1024)
 
 include(cmake/AddFont.cmake)
+include(cmake/AddImage.cmake)
 
 set(FONT_TEXT " !0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
@@ -60,6 +61,12 @@ add_font(font_noto_serif_regular
         SOURCE "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"
         GLYPHS "${FONT_TEXT}")
 
+add_image(image_kermit
+        OUTPUT images/kermit.inc
+        SOURCE "${CMAKE_CURRENT_LIST_DIR}/images/kermit-gray4-floyd-steinberg.png"
+        SYMBOL kermit
+        DITHER none) # already four levels; see images/README
+
 file(GLOB ACETIMEC_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src/acetimec/*.c
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src/zonedb2025/*.c)
@@ -78,14 +85,14 @@ target_include_directories(acetimec SYSTEM PUBLIC
 # it. Hence release-only, and hence not our bug to fix.
 target_compile_options(acetimec PRIVATE -Wno-stringop-truncation)
 
-add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp image.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
 #
 # picoro/src/dormant.cpp is deliberately not in this list: it leans on SDK
 # macros (fixed_bitset_init and friends) that are GCC statement expressions,
 # which -pedantic rejects.
-set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp
+set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp image.cpp picoline.cpp settings.cpp timezone.cpp vbat.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # Two frames are over the 1 KB line already and known to be fine: `main`, which
@@ -147,6 +154,8 @@ target_link_libraries(eink
         font_noto_serif_regular
         font_purisa
         font_ubuntu_bold
+
+        image_kermit
 
         picoro_broadcaster
         picoro_coroutine

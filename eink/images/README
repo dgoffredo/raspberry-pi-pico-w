@@ -1,0 +1,31 @@
+Pictures compiled into the firmware.
+
+Each one is turned into a two-bits-per-pixel constexpr array at build time by
+add_image() (cmake/AddImage.cmake, tool in tools/image2bit.py) and wrapped in
+an `Image2Bit` in images.h. Four gray levels, 0 = paper and 3 = ink, which is
+what the panel holds in its grayscale ink mode.
+
+To add one:
+
+  1. Drop the file here.
+  2. add_image() it in CMakeLists.txt, with WIDTH/HEIGHT if it needs resizing.
+  3. Wrap it in images.h.
+  4. Link the target into `eink`.
+
+The tool will scale and Floyd-Steinberg the picture for you. Two things are
+worth knowing before you feed it something:
+
+  * Dither, do not posterize, for photographs. The panel's pixel pitch is
+    0.213 mm, so from more than about 0.7 m a dithered pixel is below what the
+    eye resolves and reads as tone rather than texture. Judging a picture at
+    1:1 on a monitor is judging the panel from 15 cm, and it picks the wrong
+    one -- posterizing looks better there and worse on the wall.
+  * Contrast first. The panel's paper is a light gray and its ink is a dark
+    gray, so a photograph that looks a little flat on screen looks very flat
+    on the glass.
+
+kermit-gray4-floyd-steinberg.png is already quantized to four evenly spaced
+grays (dithered in GIMP: Image -> Mode -> Grayscale, then Colors -> Dither with
+Floyd-Steinberg and 4 levels on each of R, G and B). It is added with
+DITHER none, though it would survive the dither either way: Floyd-Steinberg on
+a pixel that already sits exactly on a level has no error to diffuse.

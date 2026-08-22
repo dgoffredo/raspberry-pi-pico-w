@@ -1,4 +1,6 @@
 #include <banner.h>
+#include <image.h>
+#include <images.h>
 #include <button.h>
 #include <display.h>
 #include <ds3231.h>
@@ -314,6 +316,7 @@ void print_help(picoline::Console& console) {
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
+    "display kermit         show Kermit in the bottom left corner, in grayscale\n"
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
     "bootsel\n"
@@ -449,6 +452,9 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     }
   } else if (line == "display banner") {
     display.setCustomMessage(banner_message);
+    display.notifyOfUpdate();
+  } else if (line == "display kermit") {
+    display.setCustomMessage(image_message(kermit, Anchor::bottom_left));
     display.notifyOfUpdate();
   } else if (line == "display blank") {
     display.setCustomMessage(blank_message);
