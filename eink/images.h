@@ -6,7 +6,12 @@
 
 #include <image2bit.h>
 
+#include <images/ceiling-cat.inc>
 #include <images/kermit.inc>
 
 inline constexpr Image2Bit kermit{
     .width = kermit_width, .height = kermit_height, .pixels = kermit_pixels};
+
+inline constexpr Image2Bit ceiling_cat{.width = ceiling_cat_width,
+                                       .height = ceiling_cat_height,
+                                       .pixels = ceiling_cat_pixels};

@@ -21,8 +21,67 @@ try:
 except ImportError:
     sys.exit("image2bit: needs Pillow (apt install python3-pil)")
 
+try:
+    import numpy as np
+except ImportError:
+    sys.exit("image2bit: needs numpy (apt install python3-numpy)")
+
 LEVELS = 4
 STEP = 255.0 / (LEVELS - 1)
+
+
+def blue_noise_mask(size=64, sigma=1.5, seed=0):
+    """A void-and-cluster threshold mask (Ulichney 1993).
+
+    Built so that the dots it produces at every density are as evenly spread as
+    they can be -- no clusters, no voids -- which is what gives blue noise its
+    even, filmic grain. Deterministic from `seed`, so the same picture always
+    dithers to the same pixels.
+    """
+    rng = np.random.default_rng(seed)
+    ax = np.minimum(np.arange(size), size - np.arange(size))
+    kernel = np.exp(-(ax[:, None] ** 2 + ax[None, :] ** 2) / (2 * sigma * sigma))
+
+    pattern = np.zeros((size, size), bool)
+    pattern.flat[rng.permutation(size * size)[: max(1, size * size // 10)]] = True
+    energy = np.zeros((size, size))
+    for p in np.argwhere(pattern):
+        energy += np.roll(kernel, tuple(p), (0, 1))
+
+    def tightest():
+        return np.unravel_index(np.argmax(np.where(pattern, energy, -np.inf)), pattern.shape)
+
+    def emptiest():
+        return np.unravel_index(np.argmin(np.where(pattern, np.inf, energy)), pattern.shape)
+
+    def place(p, on):
+        nonlocal energy
+        pattern[p] = on
+        energy = energy + np.roll(kernel, p, (0, 1)) if on else energy - np.roll(kernel, p, (0, 1))
+
+    # Settle the starting pattern: keep moving the tightest cluster into the
+    # largest void until that would put it straight back where it came from.
+    while True:
+        c = tightest()
+        place(c, False)
+        v = emptiest()
+        if v == c:
+            place(c, True)
+            break
+        place(v, True)
+
+    initial, backup = pattern.copy(), energy.copy()
+    rank = np.full((size, size), -1)
+    for r in range(int(initial.sum()) - 1, -1, -1):   # rank the starting ones downward
+        c = tightest()
+        rank[c] = r
+        place(c, False)
+    pattern, energy = initial.copy(), backup
+    for r in range(int(initial.sum()), size * size):  # then fill the voids upward
+        v = emptiest()
+        rank[v] = r
+        place(v, True)
+    return (rank + 0.5) / (size * size)
 
 
 def quantize(im, dither):
@@ -30,6 +89,19 @@ def quantize(im, dither):
     # Ink coverage rather than brightness: 0 is bare paper, 255 is solid ink.
     ink = [255 - p for p in im.convert("L").tobytes()]
     w, h = im.size
+
+    if dither == "blue-noise":
+        # Ordered: every pixel's threshold depends only on where it is, so the
+        # dither has no memory. Editing one part of a picture cannot disturb
+        # another, which error diffusion cannot promise -- change the sky and a
+        # third of the pixels downstream land on a different level.
+        t = blue_noise_mask()
+        m = t.shape[0]
+        t = np.tile(t, (h // m + 1, w // m + 1))[:h, :w]
+        scaled = np.asarray(ink, dtype=float).reshape(h, w) / 255.0 * (LEVELS - 1)
+        lower = np.floor(scaled)
+        level = np.clip(lower + (scaled - lower > t), 0, LEVELS - 1).astype(int)
+        return level.tolist()
 
     if dither == "none":
         return [[min(LEVELS - 1, int(ink[y * w + x] / STEP + 0.5)) for x in range(w)]
@@ -81,7 +153,8 @@ def main():
     p.add_argument("--name", required=True, help="C++ identifier prefix")
     p.add_argument("--width", type=int, default=0, help="resize before quantizing")
     p.add_argument("--height", type=int, default=0)
-    p.add_argument("--dither", choices=("floyd-steinberg", "none"), default="floyd-steinberg")
+    p.add_argument("--dither", choices=("blue-noise", "floyd-steinberg", "none"),
+                   default="blue-noise")
     args = p.parse_args()
 
     im = Image.open(args.input)

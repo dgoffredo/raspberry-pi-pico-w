@@ -61,6 +61,11 @@ public:
     // rotation puts it the right way up (see `kUprightRotation`), applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
     bool upside_down;
+    // A rectangle in panel coordinates.
+    struct Rect {
+        int x, y, width, height;
+    };
+
     // How a custom message wants what it just drew put onto the glass: a
     // differential update of only the pixels that changed (no flash, but it
     // ghosts over whatever was there before), or a flushing full refresh.
@@ -74,6 +79,26 @@ public:
     // full refresh; `display_server` puts the panel back into mono afterwards.
     using CustomMessage =
         std::function<Refresh(adafruit::EPD& eink, const FontInfo& font_info, SFT_Font* font)>;
+
+    // A one-shot redraw of part of the screen, committed with a windowed
+    // differential update rather than a full refresh. The function redraws
+    // whatever it owns in the frame buffer and returns the rectangle it
+    // touched; everything outside that rectangle is never addressed, so it
+    // keeps what it was already showing -- including grayscale that a
+    // differential waveform could never have produced.
+    //
+    // Two things the caller owes it. The panel is put into its mono ink mode
+    // first, so every pixel redrawn has to be black or white. And the baseline
+    // has to describe the rectangle: it does if the last full refresh drew
+    // that area in black and white, which is why `Rect` tends to come from the
+    // same place that drew it.
+    using PartialUpdate =
+        std::function<Rect(adafruit::EPD& eink, const FontInfo& font_info, SFT_Font* font)>;
+
+    void requestPartialUpdate(PartialUpdate update);
+
+    // Hand the pending update, if any, to the display server, clearing it.
+    PartialUpdate takePartialUpdate();
 
     void setCustomMessage(CustomMessage message);
     void clearCustomMessage();
@@ -119,6 +144,7 @@ public:
 
 private:
     CustomMessage custom_message;
+    PartialUpdate partial_update;
     unsigned custom_message_id;
     unsigned full_refresh_id;
     bool dirty;

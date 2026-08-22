@@ -1,6 +1,7 @@
 #include <banner.h>
 #include <image.h>
 #include <images.h>
+#include <photo_clock.h>
 #include <button.h>
 #include <display.h>
 #include <ds3231.h>
@@ -104,6 +105,46 @@ void save_settings(picoline::Console& console, SettingsStore& store, const Timez
   } else {
     console.printf("Settings saved.\n");
   }
+}
+
+// Parse a clock time like "2:05 AM" or "11:59 pm".
+bool parse_clock_time(std::string_view text, Display::Time* out) {
+  std::ispanstream stream(text);
+  unsigned hour, minute;
+  char colon;
+  std::string meridiem;
+  stream >> hour >> colon >> minute >> meridiem;
+  if (!stream || colon != ':' || hour < 1 || hour > 12 || minute > 59) {
+    return false;
+  }
+  for (char& c : meridiem) {
+    c = char(std::toupper(static_cast<unsigned char>(c)));
+  }
+  if (meridiem != "AM" && meridiem != "PM") {
+    return false;
+  }
+  out->hour12 = std::uint8_t(hour);
+  out->minute = std::uint8_t(minute);
+  out->meridiem = meridiem == "AM" ? Display::Time::Meridiem::AM
+                                   : Display::Time::Meridiem::PM;
+  return true;
+}
+
+// `display <picture> [h:mm XM]`: with no time, the whole screen; with one, only
+// the time's box, committed as a differential update that leaves the grayscale
+// picture beside it alone. The partial has to land on a screen the full draw
+// already put there, since that is what the baseline describes.
+void show_photo_clock(picoline::Console& console, Display& display, std::string_view argument,
+                      const Image2Bit& image, Anchor anchor, ClockFaceFor face) {
+  if (argument.find_first_not_of(' ') == std::string_view::npos) {
+    display.setCustomMessage(photo_clock_message(display, image, anchor, face));
+  } else if (Display::Time when; parse_clock_time(argument, &when)) {
+    display.requestPartialUpdate(time_update(when, face));
+  } else {
+    console.printf("expected a time like \"2:05 AM\"\n");
+    return;
+  }
+  display.notifyOfUpdate();
 }
 
 picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
@@ -316,7 +357,10 @@ void print_help(picoline::Console& console) {
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
-    "display kermit         show Kermit in the bottom left corner, in grayscale\n"
+    "display kermit         show Kermit, with the time reading up the column beside him\n"
+    "display kermit <time>  partial-update just the time, e.g. \"display kermit 2:05 AM\"\n"
+    "display ceiling cat    show Ceiling Cat, with the time across the band above him\n"
+    "display ceiling cat <time>  partial-update just the time\n"
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
     "bootsel\n"
@@ -370,6 +414,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_timezone = "set timezone ";
   constexpr std::string_view set_font = "set font ";
   constexpr std::string_view set_rotation = "set rotation ";
+  constexpr std::string_view display_kermit = "display kermit";
+  constexpr std::string_view display_ceiling_cat = "display ceiling cat";
 
   constexpr std::string_view dump_battery_flash = "dump battery flash";
   constexpr std::string_view dump_battery_memory = "dump battery memory";
@@ -453,9 +499,12 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "display banner") {
     display.setCustomMessage(banner_message);
     display.notifyOfUpdate();
-  } else if (line == "display kermit") {
-    display.setCustomMessage(image_message(kermit, Anchor::bottom_left));
-    display.notifyOfUpdate();
+  } else if (line.starts_with(display_kermit)) {
+    show_photo_clock(console, display, line.substr(display_kermit.size()), kermit,
+                     Anchor::bottom_left, kermit_clock_face);
+  } else if (line.starts_with(display_ceiling_cat)) {
+    show_photo_clock(console, display, line.substr(display_ceiling_cat.size()), ceiling_cat,
+                     Anchor::top_left, ceiling_cat_clock_face);
   } else if (line == "display blank") {
     display.setCustomMessage(blank_message);
     display.notifyOfUpdate();
@@ -794,9 +843,9 @@ int main() {
 
   // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
   // flashes it while the panel is being driven.
-  // if (!status_led_init()) {
-  //     std::printf("Failed to initialize the status LEDs\n");
-  // }
+  if (!status_led_init()) {
+      std::printf("Failed to initialize the status LEDs\n");
+  }
 
   // Powering the NeoPixel down, since `status_led_init()` above -- which is
   // what used to drive its gate high -- is commented out for power
@@ -811,9 +860,9 @@ int main() {
   //
   // With the PIO never claimed, `colored_status_led_*` are no-ops, so the calls
   // in `display.cpp` are harmless if they come back before this does.
-  gpio_init(PICO_DEFAULT_WS2812_POWER_PIN);
-  gpio_put(PICO_DEFAULT_WS2812_POWER_PIN, false);
-  gpio_set_dir(PICO_DEFAULT_WS2812_POWER_PIN, GPIO_OUT);
+  // gpio_init(PICO_DEFAULT_WS2812_POWER_PIN);
+  // gpio_put(PICO_DEFAULT_WS2812_POWER_PIN, false);
+  // gpio_set_dir(PICO_DEFAULT_WS2812_POWER_PIN, GPIO_OUT);
 
   if (!async_context_poll_init_with_defaults(&context)) {
       std::printf("Failed to initialize async_context_poll_t\n");

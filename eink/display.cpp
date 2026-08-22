@@ -31,13 +31,13 @@ constexpr std::uint8_t kUpsideDownRotation = kUprightRotation + 2;
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
-    /*struct LEDGuard {
+    struct LEDGuard {
         LEDGuard() {
             colored_status_led_set_on_with_color(
                 PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
         }
         ~LEDGuard() { colored_status_led_set_state(false); }
-    } led_guard;*/
+    } led_guard;
 
     Display::PanelGuard guard(display);
 
@@ -117,6 +117,14 @@ Display::Display() {
     full_refresh_id = 0;
     dirty = false;
     panel_busy = false;
+}
+
+void Display::requestPartialUpdate(PartialUpdate update) {
+    partial_update = std::move(update);
+}
+
+Display::PartialUpdate Display::takePartialUpdate() {
+    return std::exchange(partial_update, nullptr);
 }
 
 void Display::setCustomMessage(CustomMessage message) {
@@ -250,6 +258,34 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       font_changed = true;
     }
 
+    // A one-shot windowed update, which is neither a custom message nor the
+    // readout: it redraws part of the frame buffer and commits just that
+    // rectangle, leaving the rest of the glass exactly as it was.
+    if (Display::PartialUpdate update = display.takePartialUpdate()) {
+      // A differential waveform is mono, and `drawPixel` encodes as it draws,
+      // so the ink mode has to be right before the update draws anything.
+      eink.setInkMode(adafruit::THINKINK_MONO);
+      const Display::Rect box = update(eink, *font_info, font);
+      if (box.width > 0 && box.height > 0) {
+        // Both banks, in full, even though only `box` changed.
+        //
+        // The RAM window bounds addressing, not the refresh: the panel scans
+        // the whole frame regardless, so anything stale in RAM gets driven.
+        // Writing a window and leaving the rest alone put the grayscale
+        // picture's two bit-planes in front of a differential waveform, which
+        // read them as (old, new) pairs and painted a negated Kermit.
+        //
+        // Sending both banks in full costs about 30 kB of SPI and makes the
+        // rest of the screen safe by construction instead of by assumption:
+        // outside `box` the baseline and the frame buffer are identical, and
+        // a differential waveform holds a pixel whose old and new agree. Held
+        // means undriven, and undriven grayscale stays grayscale.
+        co_await withPanel(display, eink.displayPartial(true));
+        ++partials_since_full;
+      }
+      continue;
+    }
+
     const bool custom_changed = custom_message_id != display.customMessageID();
     custom_message_id = display.customMessageID();
 
@@ -276,10 +312,14 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
         if (refresh == Display::Refresh::full) {
           co_await withPanel(display, eink.display(true));
           if (grayscale) {
-            // Put the panel back for the readout. No baseline is taken: what
-            // is on the glass is not a mono picture, and nothing may be
-            // diffed against it until a full refresh replaces it.
+            // Put the panel back for the readout, and take a baseline anyway.
+            // It describes the glass only where the message drew in black and
+            // white -- meaningless over the grayscale, but exactly right for
+            // the rectangle a windowed partial update is allowed to touch.
+            // `baseline_stale` still bars a *full-screen* partial, which would
+            // diff the gray areas and get them wrong.
             eink.setInkMode(adafruit::THINKINK_MONO);
+            eink.snapshotDisplayed();
             baseline_stale = true;
           } else {
             eink.snapshotDisplayed();

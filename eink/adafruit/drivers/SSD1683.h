@@ -175,6 +175,21 @@ class SSD1683 : public EPD {
   // Mono only; grayscale-4 already spends all four waveforms on tone levels.
   picoro::Coroutine<void> displayPartial(bool sleep = false);
 
+  // The same, scoped to a rectangle given in GFX coordinates.
+  //
+  // Only the gate lines and source bytes the rectangle covers are addressed,
+  // so every pixel outside it is left undriven -- and e-ink being bistable,
+  // undriven means unchanged. That is what lets a black-and-white field tick
+  // over on top of a grayscale picture the differential waveform could not
+  // itself have drawn: it never touches it.
+  //
+  // The rectangle is rounded outward to whole bytes along the source axis (8
+  // pixels), since that is the granularity the RAM window addresses. Pixels in
+  // that rounding are redrawn along with the rest, so keep the box clear of
+  // anything that has to stay grayscale.
+  picoro::Coroutine<void> displayPartial(int x, int y, int width, int height,
+                                         bool sleep = false);
+
   // Record the current framebuffer as "what is on the glass" -- the baseline
   // the next displayPartial() diffs against. Call once after the baseline
   // display(); displayPartial() keeps it current from then on.
@@ -208,6 +223,20 @@ class SSD1683 : public EPD {
   void setRAMAddress(uint16_t x, uint16_t y);
 
  private:
+  // Map a GFX-space rectangle into the controller's own frame: the range of
+  // gate lines it covers, and the range of source bytes. Applies the same
+  // rotation `drawPixel` does, so the two cannot disagree about where a
+  // pixel is.
+  void panelBounds(int x, int y, int width, int height, uint16_t* gate_first,
+                   uint16_t* gate_last, uint16_t* byte_first, uint16_t* byte_last) const;
+
+  // Stream one rectangle of `framebuffer` into RAM bank `location`. The bytes
+  // of each gate line are contiguous, so this is one run per line; the RAM
+  // address counter wraps within the window the caller has set.
+  void writeRAMWindowToEPD(const uint8_t* framebuffer, uint8_t location, bool invert,
+                           uint16_t gate_first, uint16_t gate_last, uint16_t byte_first,
+                           uint16_t byte_last);
+
   uint8_t writeRAMCommand(uint8_t index);
   picoro::Coroutine<void> busy_wait();
 

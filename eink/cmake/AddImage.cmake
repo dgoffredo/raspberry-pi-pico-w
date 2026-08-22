@@ -7,7 +7,7 @@
 #             SOURCE  <image-file>     # anything Pillow can open
 #             [WIDTH  <px>]            # resize before quantizing (see below)
 #             [HEIGHT <px>]
-#             [DITHER floyd-steinberg|none]  # default floyd-steinberg
+#             [DITHER blue-noise|floyd-steinberg|none]  # default blue-noise
 #             [SYMBOL <identifier>])   # C++ name prefix (default <name>)
 #
 # Creates an INTERFACE library target <name>. A consumer that links it --
@@ -22,17 +22,22 @@
 # panel cannot show. An image that is already four evenly spaced grays comes
 # through untouched whatever DITHER says, since there is no error to diffuse.
 #
-# The tool is tools/image2bit.py, which needs Pillow (Debian/Ubuntu:
-# `sudo apt install python3-pil`).
+# Prefer an ordered dither (blue-noise, the default) over error diffusion for
+# anything that will be edited: error diffusion couples the whole picture, so
+# changing one region reshuffles the dither everywhere downstream of it, while
+# an ordered mask depends only on position.
+#
+# The tool is tools/image2bit.py, which needs Pillow and numpy (Debian/Ubuntu:
+# `sudo apt install python3-pil python3-numpy`).
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 execute_process(
-        COMMAND "${Python3_EXECUTABLE}" -c "import PIL"
+        COMMAND "${Python3_EXECUTABLE}" -c "import PIL, numpy"
         RESULT_VARIABLE _pillow_rc ERROR_QUIET)
 if(NOT _pillow_rc EQUAL 0)
-  message(FATAL_ERROR "AddImage.cmake: ${Python3_EXECUTABLE} cannot import PIL; "
-          "install Pillow (apt install python3-pil)")
+  message(FATAL_ERROR "AddImage.cmake: ${Python3_EXECUTABLE} cannot import PIL and numpy; "
+          "install them (apt install python3-pil python3-numpy)")
 endif()
 
 # Directory of this module, captured at include() time so the function can find
@@ -49,7 +54,7 @@ function(add_image name)
     message(FATAL_ERROR "add_image(${name}): SOURCE is required")
   endif()
   if(NOT IMAGE_DITHER)
-    set(IMAGE_DITHER "floyd-steinberg")
+    set(IMAGE_DITHER "blue-noise")
   endif()
   if(NOT IMAGE_SYMBOL)
     set(IMAGE_SYMBOL "${name}")

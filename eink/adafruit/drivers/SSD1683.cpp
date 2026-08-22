@@ -3,10 +3,12 @@
 
 #include <hardware/sync.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace adafruit {
 
@@ -246,12 +248,75 @@ void SSD1683::buildPartialLUT(uint8_t lut[227]) const {
 */
 /**************************************************************************/
 picoro::Coroutine<void> SSD1683::displayPartial(bool sleep) {
+  co_await displayPartial(0, 0, width(), height(), sleep);
+}
+
+void SSD1683::panelBounds(int x, int y, int w, int h, uint16_t* gate_first,
+                          uint16_t* gate_last, uint16_t* byte_first,
+                          uint16_t* byte_last) const {
+  int gate_lo = WIDTH, gate_hi = -1, source_lo = HEIGHT, source_hi = -1;
+
+  // Every corner, because a rotation can swap the axes and reverse either one.
+  for (const auto& [px, py] : {std::pair{x, y},
+                              std::pair{x + w - 1, y},
+                              std::pair{x, y + h - 1},
+                              std::pair{x + w - 1, y + h - 1}}) {
+    int rx = px;
+    int ry = py;
+    switch (getRotation()) { // the transform from EPD::drawPixel
+      case 1:
+        std::swap(rx, ry);
+        rx = WIDTH - rx - 1;
+        break;
+      case 2:
+        rx = WIDTH - rx - 1;
+        ry = HEIGHT - ry - 1;
+        break;
+      case 3:
+        std::swap(rx, ry);
+        ry = HEIGHT - ry - 1;
+        break;
+    }
+    const int gate = WIDTH - 1 - rx;
+    gate_lo = std::min(gate_lo, gate);
+    gate_hi = std::max(gate_hi, gate);
+    source_lo = std::min(source_lo, ry);
+    source_hi = std::max(source_hi, ry);
+  }
+
+  *gate_first = uint16_t(std::clamp(gate_lo, 0, WIDTH - 1));
+  *gate_last = uint16_t(std::clamp(gate_hi, 0, WIDTH - 1));
+  // Outward to whole bytes: the source axis is addressed 8 pixels at a time.
+  *byte_first = uint16_t(std::clamp(source_lo, 0, HEIGHT - 1) / 8);
+  *byte_last = uint16_t(std::clamp(source_hi, 0, HEIGHT - 1) / 8);
+}
+
+void SSD1683::writeRAMWindowToEPD(const uint8_t* framebuffer, uint8_t location, bool invert,
+                                  uint16_t gate_first, uint16_t gate_last,
+                                  uint16_t byte_first, uint16_t byte_last) {
+  writeRAMCommand(location);
+  dcHigh();
+  for (uint16_t gate = gate_first; gate <= gate_last; ++gate) {
+    const uint8_t* row = framebuffer + std::size_t(gate) * sourceBytes();
+    for (uint16_t byte = byte_first; byte <= byte_last; ++byte) {
+      SPItransfer(invert ? uint8_t(~row[byte]) : row[byte]);
+    }
+  }
+  csHigh();
+}
+
+picoro::Coroutine<void> SSD1683::displayPartial(int x, int y, int w, int h, bool sleep) {
   if (_prev_buffer == nullptr) {
-    // Nothing to diff against; lay down a baseline the honest way.
+    // Nothing to diff against; lay down a baseline the honest way. Note that
+    // this refreshes the whole screen, window or not: without a baseline there
+    // is no way to leave the rest of it alone.
     co_await display(sleep);
     snapshotDisplayed();
     co_return;
   }
+
+  uint16_t gate_first, gate_last, byte_first, byte_last;
+  panelBounds(x, y, w, h, &gate_first, &gate_last, &byte_first, &byte_last);
 
   co_await powerUp();
 
@@ -285,20 +350,33 @@ picoro::Coroutine<void> SSD1683::displayPartial(bool sleep) {
   buf[0] = partial_waveform.border;
   EPD_command(SSD1683_WRITE_BORDER, buf, 1);
 
+  // Narrow to the rectangle. powerUp() has just opened the window to the whole
+  // frame, so this has to come after it -- and it is what keeps everything
+  // outside undriven.
+  setRAMWindow(byte_first, gate_first, byte_last, gate_last);
+
   // Old image to 0x26, new image to 0x24. The address counter is reset before
-  // each stream, since writing a bank leaves it at the end of the frame.
-  setRAMAddress(0, 0);
-  writeRAMFramebufferToEPD(_prev_buffer, buffer1_size, 1, partial_waveform.invert_old);
-  setRAMAddress(0, 0);
-  writeRAMFramebufferToEPD(buffer1, buffer1_size, 0);
+  // each stream, since writing a bank leaves it at the end of the window.
+  setRAMAddress(byte_first, gate_first);
+  writeRAMWindowToEPD(_prev_buffer, 1, partial_waveform.invert_old, gate_first, gate_last,
+                      byte_first, byte_last);
+  setRAMAddress(byte_first, gate_first);
+  writeRAMWindowToEPD(buffer1, 0, false, gate_first, gate_last, byte_first, byte_last);
 
   buf[0] = partial_waveform.update_val;
   EPD_command(SSD1683_DISP_CTRL2, buf, 1);
   EPD_command(SSD1683_MASTER_ACTIVATE);
   co_await busy_wait();
 
-  // What was the new image is now the baseline.
-  snapshotDisplayed();
+  // What was the new image is now the baseline -- but only where it was drawn.
+  // Outside the window the glass still holds whatever it held before, which
+  // may be something this buffer cannot describe at all.
+  if (_prev_buffer != nullptr) {
+    for (uint16_t gate = gate_first; gate <= gate_last; ++gate) {
+      const std::size_t offset = std::size_t(gate) * sourceBytes() + byte_first;
+      std::memcpy(_prev_buffer + offset, buffer1 + offset, byte_last - byte_first + 1);
+    }
+  }
 
   if (sleep) {
     co_await powerDown();
