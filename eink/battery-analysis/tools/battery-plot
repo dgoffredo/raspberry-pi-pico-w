@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Write a gnuplot script that plots a battery-stats CSV.
+
+Reads the CSV only to pick sensible axis ranges and a tick format; the plot
+itself points gnuplot back at the same file, so editing the emitted script and
+re-running it picks up new data.
+
+No terminal is set, so gnuplot uses whatever its default is.
+"""
+
+import argparse
+import csv
+import os
+import subprocess
+import sys
+
+# 1-based gnuplot column numbers, matching the header battery-stats writes.
+COLUMNS = {
+    "volts": {"mean": 8, "stddev": 9, "min": 10, "max": 11, "label": "Volts", "suffix": "volts"},
+    "codes": {"mean": 4, "stddev": 5, "min": 6, "max": 7, "label": "ADC code", "suffix": "code"},
+}
+
+TEMPLATE = """\
+set datafile separator ","
+# The header line starts with "index"; "i" as a comment character skips it,
+# and every data line starts with a digit.
+set datafile commentschars "#i"
+
+set xdata time
+set timefmt "%s"
+set format x "{tick_format}"
+{xtics}
+set title "{title}"
+set xlabel "Time (UTC)"
+set ylabel "{ylabel}"
+set yrange [{ymin}:{ymax}]
+unset key
+set bars 0
+set grid
+
+FILE = "{path}"
+
+plot {plot}
+"""
+
+MINMAX = 'FILE using 2:{mean}:{min}:{max} with yerrorbars lc rgb "#b8c4d0" pt 0'
+STDDEV = ('FILE using 2:{mean}:{stddev} with yerrorbars '
+          'lc rgb "#2b6cb0" pt 7 ps {ps}')
+
+
+def read_csv(path):
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        sys.exit(f"{path}: no records")
+    return rows
+
+
+def tick_format(span_seconds):
+    if span_seconds < 6 * 3600:
+        return "%H:%M"
+    if span_seconds < 3 * 86400:
+        return "%m-%d\\n%H:%M"
+    return "%m-%d"
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("csv", help="CSV written by battery-stats")
+    parser.add_argument("--output", default="-",
+                        help="gnuplot script file, or - for stdout")
+    parser.add_argument("--units", choices=tuple(COLUMNS), default="volts",
+                        help="plot volts (default) or raw ADC codes")
+    parser.add_argument("--no-range", action="store_true",
+                        help="min/max error bars only, no mean +/- stddev")
+    parser.add_argument("--title", default="Battery voltage")
+    parser.add_argument("--run", action="store_true",
+                        help="run gnuplot -persist on the script")
+    args = parser.parse_args()
+
+    rows = read_csv(args.csv)
+    column = COLUMNS[args.units]
+
+    times = [float(row["unix_time"]) for row in rows]
+    lows = [float(row["min_" + column["suffix"]]) for row in rows]
+    highs = [float(row["max_" + column["suffix"]]) for row in rows]
+    low, high = min(lows), max(highs)
+    margin = (high - low) * 0.05 or 1.0
+
+    span = max(times) - min(times)
+    plots = []
+    if not args.no_range:
+        plots.append(MINMAX.format(**column))
+    # Fewer points means bigger dots; a night's worth of records at 30 s is a
+    # solid smear at anything larger.
+    plots.append(STDDEV.format(ps=0.3 if len(rows) > 500 else 0.6, **column))
+
+    script = TEMPLATE.format(
+        tick_format=tick_format(span),
+        xtics="set xtics rotate by -30 right" if span >= 6 * 3600 else "",
+        title=args.title,
+        ylabel=column["label"],
+        ymin=f"{low - margin:.6g}",
+        ymax=f"{high + margin:.6g}",
+        path=os.path.abspath(args.csv),
+        plot=", \\\n     ".join(plots))
+
+    if args.output == "-":
+        sys.stdout.write(script)
+    else:
+        with open(args.output, "w") as f:
+            f.write(script)
+
+    if args.run:
+        if args.output == "-":
+            subprocess.run(["gnuplot", "-persist", "-"], input=script, text=True,
+                           check=True)
+        else:
+            subprocess.run(["gnuplot", "-persist", args.output], check=True)
+
+
+if __name__ == "__main__":
+    main()
