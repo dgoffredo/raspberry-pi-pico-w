@@ -30,6 +30,21 @@ LEVELS = 4
 STEP = 255.0 / (LEVELS - 1)
 
 
+def flatten(im):
+    """Composite any transparency onto white, and return grayscale.
+
+    Transparent PNGs usually store black underneath their transparent pixels,
+    so converting straight to grayscale paints the background solid ink. Paper
+    is what a transparent background means on an e-paper panel, so composite
+    onto white -- and do it before any resize, or the black hiding under the
+    alpha bleeds into the edges as they are resampled.
+    """
+    if im.mode in ("LA", "RGBA", "PA") or "transparency" in im.info:
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, (255, 255, 255, 255)), im)
+    return im.convert("L")
+
+
 def blue_noise_mask(size=64, sigma=1.5, seed=0):
     """A void-and-cluster threshold mask (Ulichney 1993).
 
@@ -85,9 +100,9 @@ def blue_noise_mask(size=64, sigma=1.5, seed=0):
 
 
 def quantize(im, dither):
-    """Image -> a list of rows of level indices, 0 (paper) .. 3 (ink)."""
+    """Grayscale image -> rows of level indices, 0 (paper) .. 3 (ink)."""
     # Ink coverage rather than brightness: 0 is bare paper, 255 is solid ink.
-    ink = [255 - p for p in im.convert("L").tobytes()]
+    ink = [255 - p for p in im.tobytes()]
     w, h = im.size
 
     if dither == "blue-noise":
@@ -157,7 +172,7 @@ def main():
                    default="blue-noise")
     args = p.parse_args()
 
-    im = Image.open(args.input)
+    im = flatten(Image.open(args.input))
     if args.width or args.height:
         w = args.width or im.width
         h = args.height or im.height

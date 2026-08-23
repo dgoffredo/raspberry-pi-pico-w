@@ -361,6 +361,11 @@ void print_help(picoline::Console& console) {
     "display kermit <time>  partial-update just the time, e.g. \"display kermit 2:05 AM\"\n"
     "display ceiling cat    show Ceiling Cat, with the time across the band above him\n"
     "display ceiling cat <time>  partial-update just the time\n"
+    "display awesome [<time>]  the Awesome Face, time up the column beside him\n"
+    "display derposaurus [<time>]  likewise, with the dinosaur\n"
+    "display calibration    a row ruler, for finding the panel's weak line\n"
+    "show weak rows\n"
+    "set weak row <n> [levels]  compensate a weak line (0 levels drops it), or \"off\"\n"
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
     "bootsel\n"
@@ -416,6 +421,9 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_rotation = "set rotation ";
   constexpr std::string_view display_kermit = "display kermit";
   constexpr std::string_view display_ceiling_cat = "display ceiling cat";
+  constexpr std::string_view display_awesome = "display awesome";
+  constexpr std::string_view display_derposaurus = "display derposaurus";
+  constexpr std::string_view set_weak_row = "set weak row";
 
   constexpr std::string_view dump_battery_flash = "dump battery flash";
   constexpr std::string_view dump_battery_memory = "dump battery memory";
@@ -501,7 +509,59 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     display.notifyOfUpdate();
   } else if (line.starts_with(display_kermit)) {
     show_photo_clock(console, display, line.substr(display_kermit.size()), kermit,
-                     Anchor::bottom_left, kermit_clock_face);
+                     Anchor::bottom_left, right_column_clock_face);
+  } else if (line == "show weak rows" || line == "show weak row") {
+    bool any = false;
+    for (const WeakRow& weak : weak_rows) {
+      if (weak.row >= 0 && weak.lighten > 0) {
+        console.printf("row %d lightened by %d\n", weak.row, weak.lighten);
+        any = true;
+      }
+    }
+    if (!any) {
+      console.printf("none\n");
+    }
+  } else if (line.starts_with(set_weak_row)) {
+    const auto suffix = line.substr(set_weak_row.size());
+    if (suffix.find("off") != std::string_view::npos) {
+      for (WeakRow& weak : weak_rows) {
+        weak = {};
+      }
+      console.printf("none\n");
+      return;
+    }
+    std::ispanstream stream(suffix);
+    int row, lighten = 1;
+    stream >> row;
+    if (!stream || row < 0) {
+      console.printf("expected a row, e.g. \"set weak row 265 3\" or \"set weak row off\"\n");
+      return;
+    }
+    stream >> lighten; // optional; one level if left out
+    // Replace this row's entry if it has one, otherwise take a free slot.
+    WeakRow* slot = nullptr;
+    for (WeakRow& weak : weak_rows) {
+      if (weak.row == row) { slot = &weak; break; }
+      if (slot == nullptr && weak.row < 0) { slot = &weak; }
+    }
+    if (slot == nullptr) {
+      console.printf("no room; \"set weak row off\" clears them\n");
+      return;
+    }
+    *slot = {.row = row, .lighten = std::max(0, lighten)};
+    if (slot->lighten == 0) {
+      *slot = {}; // zero levels means "stop compensating this row"
+    }
+    console.printf("row %d lightened by %d\n", row, std::max(0, lighten));
+  } else if (line == "display calibration") {
+    display.setCustomMessage(image_message(calibration, Anchor::top_left));
+    display.notifyOfUpdate();
+  } else if (line.starts_with(display_awesome)) {
+    show_photo_clock(console, display, line.substr(display_awesome.size()), awesome,
+                     Anchor::top_left, right_column_clock_face);
+  } else if (line.starts_with(display_derposaurus)) {
+    show_photo_clock(console, display, line.substr(display_derposaurus.size()), derposaurus,
+                     Anchor::top_left, right_column_clock_face);
   } else if (line.starts_with(display_ceiling_cat)) {
     show_photo_clock(console, display, line.substr(display_ceiling_cat.size()), ceiling_cat,
                      Anchor::top_left, ceiling_cat_clock_face);
@@ -843,9 +903,9 @@ int main() {
 
   // Claims a PIO state machine for the NeoPixel and powers it up. `display.cpp`
   // flashes it while the panel is being driven.
-  if (!status_led_init()) {
-      std::printf("Failed to initialize the status LEDs\n");
-  }
+  // if (!status_led_init()) {
+  //     std::printf("Failed to initialize the status LEDs\n");
+  // }
 
   // Powering the NeoPixel down, since `status_led_init()` above -- which is
   // what used to drive its gate high -- is commented out for power
@@ -860,9 +920,9 @@ int main() {
   //
   // With the PIO never claimed, `colored_status_led_*` are no-ops, so the calls
   // in `display.cpp` are harmless if they come back before this does.
-  // gpio_init(PICO_DEFAULT_WS2812_POWER_PIN);
-  // gpio_put(PICO_DEFAULT_WS2812_POWER_PIN, false);
-  // gpio_set_dir(PICO_DEFAULT_WS2812_POWER_PIN, GPIO_OUT);
+  gpio_init(PICO_DEFAULT_WS2812_POWER_PIN);
+  gpio_put(PICO_DEFAULT_WS2812_POWER_PIN, false);
+  gpio_set_dir(PICO_DEFAULT_WS2812_POWER_PIN, GPIO_OUT);
 
   if (!async_context_poll_init_with_defaults(&context)) {
       std::printf("Failed to initialize async_context_poll_t\n");

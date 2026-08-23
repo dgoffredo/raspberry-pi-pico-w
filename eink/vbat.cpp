@@ -133,7 +133,7 @@ bool init() {
   }
 
   // Append-only, so the first erased record is the end. Find the sector by its
-  // first record -- 1024 reads of cached XIP -- then walk that sector.
+  // first record -- 1024 reads of cached XIP -- then walk it record by record.
   const Record* const base = region();
   std::size_t sector = 0;
   while (sector < region_sectors && !erased(base[sector * records_per_sector])) {
@@ -144,7 +144,11 @@ bool init() {
     staged = 0;
     return true;
   }
-  std::size_t index = sector * records_per_sector;
+  // The end is in the sector *before* the first wholly erased one: that is the
+  // partially written one. Walking the erased sector instead would round the
+  // frontier up to this boundary and orphan the tail of the previous sector --
+  // a hole of erased records that every later dump would carry.
+  std::size_t index = sector == 0 ? 0 : (sector - 1) * records_per_sector;
   while (index < region_records && !erased(base[index])) {
     ++index;
   }

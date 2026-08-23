@@ -67,6 +67,24 @@ add_image(image_kermit
         SYMBOL kermit
         DITHER none) # already four levels; see images/README
 
+add_image(image_calibration
+        OUTPUT images/calibration.inc
+        SOURCE "${CMAKE_CURRENT_LIST_DIR}/images/calibration.png"
+        SYMBOL calibration
+        DITHER none) # already four levels, and must stay exact
+
+add_image(image_awesome
+        OUTPUT images/awesome.inc
+        SOURCE "${CMAKE_CURRENT_LIST_DIR}/images/awesome-gray4-floyd-steinberg.png"
+        SYMBOL awesome
+        DITHER none) # already four levels; its transparency flattens to paper
+
+add_image(image_derposaurus
+        OUTPUT images/derposaurus.inc
+        SOURCE "${CMAKE_CURRENT_LIST_DIR}/images/derposaurus.png"
+        SYMBOL derposaurus
+        DITHER none) # already four levels; its transparency flattens to paper
+
 add_image(image_ceiling_cat
         OUTPUT images/ceiling-cat.inc
         SOURCE "${CMAKE_CURRENT_LIST_DIR}/images/ceiling-cat.png"
@@ -161,7 +179,10 @@ target_link_libraries(eink
         font_purisa
         font_ubuntu_bold
 
+        image_awesome
+        image_calibration
         image_ceiling_cat
+        image_derposaurus
         image_kermit
 
         picoro_broadcaster

@@ -89,9 +89,11 @@ InkBox measure_field(SFT_Font* font, int u_extent, int v_extent, double size,
 
 }  // namespace
 
-ClockFace kermit_clock_face(const adafruit::GFX& eink) {
-  // Everything to the right of his picture, which is the whole height.
-  return {{kermit.width, 0, eink.width() - kermit.width, eink.height()}, Reading::bottom_up};
+ClockFace right_column_clock_face(const adafruit::GFX& eink) {
+  // Kermit's picture is 300 wide; the other two fill the panel but keep their
+  // ink to the left of column 300 (the Awesome Face stops at 297, the
+  // Derposaurus at 256). So the same column serves all three.
+  return {{300, 0, eink.width() - 300, eink.height()}, Reading::bottom_up};
 }
 
 ClockFace ceiling_cat_clock_face(const adafruit::GFX& eink) {

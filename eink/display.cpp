@@ -37,7 +37,9 @@ picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
                 PICO_COLORED_STATUS_LED_COLOR_FROM_RGB(0x01, 0x00, 0x01));
         }
         ~LEDGuard() { colored_status_led_set_state(false); }
-    } led_guard;
+    };
+
+    // LEDGuard led_guard;
 
     Display::PanelGuard guard(display);
 

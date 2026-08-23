@@ -12,8 +12,15 @@ constexpr unsigned gray[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT,
 
 void draw_image(adafruit::GFX& eink, const Image2Bit& image, int x, int y) {
   for (int row = 0; row < image.height; ++row) {
+    // The panel's weak lines, compensated: a row that will under-drive gets
+    // asked for less, so that falling short lands it about right. Looked up
+    // once per row rather than per pixel.
+    const unsigned lighten = unsigned(weak_lighten(y + row));
     for (int column = 0; column < image.width; ++column) {
-      const unsigned level = image.level(column, row);
+      unsigned level = image.level(column, row);
+      if (lighten > 0) {
+        level = level > lighten ? level - lighten : 0;
+      }
       if (level != 0) {
         eink.drawPixel(x + column, y + row, gray[level]);
       }

@@ -7,8 +7,8 @@
 
 // A picture with the time set into a blank part of it.
 //
-// Two of these exist. Kermit sits in the bottom left of the panel with the time
-// reading up the empty column beside him -- turn the box a quarter turn
+// Two shapes exist. Kermit, the Awesome Face and the Derposaurus sit on the
+// left of the panel with the time reading up the empty column beside them -- turn the box a quarter turn
 // clockwise, so that he is above the time, and it reads normally. Ceiling Cat
 // fills the panel, with the time across the white band its fade leaves at the
 // top.
@@ -34,7 +34,11 @@ struct ClockFace {
 
 using ClockFaceFor = ClockFace (*)(const adafruit::GFX& eink);
 
-ClockFace kermit_clock_face(const adafruit::GFX& eink);
+// The empty column to the right of a picture that sits on the panel's left:
+// Kermit, the Awesome Face and the Derposaurus all leave the same one.
+ClockFace right_column_clock_face(const adafruit::GFX& eink);
+
+// The white band above Ceiling Cat, who fills the panel instead.
 ClockFace ceiling_cat_clock_face(const adafruit::GFX& eink);
 
 // Draw just the time into `face`, in black on white. Split out so that a

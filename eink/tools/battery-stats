@@ -130,14 +130,30 @@ def collect(port, command, timeout, progress):
         # Anything else is console noise, and is meant to be ignored.
 
 
+ERASED = b"\xff" * struct.calcsize(RECORD_FORMAT)
+
+
 def write_csv(stream, first, records, vref, divider):
+    """Write the records as CSV, dropping any that are erased flash.
+
+    Firmware before the frontier-scan fix rounded its resume point up to the
+    next sector, orphaning the tail of the sector it was writing. Those records
+    are still in flash and still get dumped, but they are 0xff fill: a
+    timestamp in 2106, NaN for the floats, and 65535 for codes a 12-bit ADC
+    cannot produce. Emitting them poisons every plot, so they stay out of the
+    CSV. Indices come from the device, so the gap remains visible as one.
+    """
     volts_per_code = vref / 4096.0 * divider
     writer = csv.writer(stream)
     writer.writerow([
         "index", "unix_time", "iso_time", "mean_code", "stddev_code", "min_code",
         "max_code", "mean_volts", "stddev_volts", "min_volts", "max_volts",
     ])
+    kept = 0
     for offset, payload in enumerate(records):
+        if payload == ERASED:
+            continue
+        kept += 1
         when, mean, stddev, low, high = struct.unpack(RECORD_FORMAT, payload)
         iso = datetime.datetime.fromtimestamp(when, datetime.timezone.utc).isoformat()
         writer.writerow([
@@ -146,6 +162,7 @@ def write_csv(stream, first, records, vref, divider):
             f"{mean * volts_per_code:.5f}", f"{stddev * volts_per_code:.5f}",
             f"{low * volts_per_code:.5f}", f"{high * volts_per_code:.5f}",
         ])
+    return kept
 
 
 def main():
@@ -176,12 +193,14 @@ def main():
         port.close()
 
     if args.output == "-":
-        write_csv(sys.stdout, first, records, args.vref, args.divider)
+        kept = write_csv(sys.stdout, first, records, args.vref, args.divider)
     else:
         with open(args.output, "w", newline="") as stream:
-            write_csv(stream, first, records, args.vref, args.divider)
+            kept = write_csv(stream, first, records, args.vref, args.divider)
         if not args.quiet:
-            print(f"{len(records)} records -> {args.output}", file=sys.stderr)
+            print(f"{kept} records -> {args.output}", file=sys.stderr)
+    if not args.quiet and kept != len(records):
+        print(f"dropped {len(records) - kept} erased records", file=sys.stderr)
 
 
 if __name__ == "__main__":
