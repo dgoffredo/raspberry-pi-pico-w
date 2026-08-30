@@ -15,7 +15,7 @@ unset key
 set bars 0
 set grid
 
-FILE = "/home/david/src/raspberry-pi-pico-w/eink/battery-analysis/flash4.csv"
+FILE = "/home/david/src/raspberry-pi-pico-w/eink/battery-analysis/flash6.csv"
 
 plot FILE using 2:8:10:11 with yerrorbars, \
      FILE using 2:8:9 with yerrorbars 

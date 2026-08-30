@@ -15,4 +15,7 @@ secrets.h
 .vscode/
 
 /eink/battery-analysis/*.csv
+/eink/battery-analysis/*.png
+
+__pycache__/
 
