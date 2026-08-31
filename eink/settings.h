@@ -11,10 +11,14 @@ class Timezone;
 struct Settings {
   char font[64];
   char time_zone[64];
-  char wifi_ssid[32];
+  char wifi_ssid[31];
   char wifi_password[64];
   char temperature_unit;
   bool upside_down;
+  // Which measurement the readout emphasizes, as '0' + the Emphasis enumerator.
+  // A zero byte means "never written", i.e. use the default. See settings.cpp
+  // for where the byte came from.
+  char emphasis;
 };
 
 class SettingsStore {

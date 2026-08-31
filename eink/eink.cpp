@@ -6,6 +6,7 @@
 #include <display.h>
 #include <ds3231.h>
 #include <font_select.h>
+#include <readout.h>
 #include <peripherals.h>
 #include <picoline.h>
 #include <settings.h>
@@ -34,6 +35,7 @@
 #include <pico/time.h>
 
 #include <tusb.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cmath>
@@ -46,6 +48,21 @@
 #include <spanstream>
 #include <string_view>
 
+// Whether the periodic sensor lines go to the console.
+//
+// Only the routine ones: every reading the sensor loop takes, once per DS3231
+// alarm. Errors and one-off announcements are not gated, because a console
+// that has gone quiet on request should still say when something breaks.
+//
+// Not a setting -- it is not persisted. Its whole purpose is to hush the
+// console while you are typing into it, and a box that came back from a reset
+// silently would be worse than a noisy one.
+bool sensor_log_enabled = true;
+
+// Set by the linker: the top of the heap's growth room. `sbrk(0)` is where it
+// has grown to, so the gap between them is what is left.
+extern "C" char __StackLimit;
+
 namespace {
 
 void gather_settings(const Timezone& timezone, const Display& display, Settings* settings) {
@@ -53,8 +70,9 @@ void gather_settings(const Timezone& timezone, const Display& display, Settings*
   settings->temperature_unit =
       display.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F';
   settings->upside_down = display.upside_down;
+  settings->emphasis = char('0' + int(display.emphasis));
   std::snprintf(settings->font, sizeof settings->font, "%s",
-                (display.font ? display.font : fonts)->name);
+                (display.theme ? display.theme : themes)->name);
   std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
 }
 
@@ -67,10 +85,17 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
 
   display.upside_down = settings.upside_down;
 
+  // Zero means a record written before this field existed; anything out of
+  // range means a record from a build with a different set. Either way the
+  // default stands.
+  if (const int index = settings.emphasis - '0'; index >= 0 && index < int(kEmphasisCount)) {
+    display.emphasis = Emphasis(index);
+  }
+
   if (settings.font[0]) {
-    for (const FontInfo& font : fonts) {
-      if (std::strcmp(font.name, settings.font) == 0) {
-        display.font = &font;
+    for (const Theme& theme : themes) {
+      if (std::strcmp(theme.name, settings.font) == 0) {
+        display.theme = &theme;
         break;
       }
     }
@@ -147,18 +172,71 @@ void show_photo_clock(picoline::Console& console, Display& display, std::string_
   display.notifyOfUpdate();
 }
 
+// The largest glyph, in PIXELS, that a theme will ask libschrift to rasterize.
+// One raster cell per pixel is the biggest allocation this firmware makes, and
+// the arena in schrift.c is sized against exactly this number -- so being able
+// to print it, per theme, is what says whether the reservation still covers
+// the design after a face or a size changes.
+std::size_t largest_glyph_pixels(const Theme& theme) {
+  SFT_Font* const numerals =
+      sft_loadmem(theme.numerals->ttf.data(), theme.numerals->ttf.size());
+  SFT_Font* const labels = theme.labels == theme.numerals
+                               ? numerals
+                               : sft_loadmem(theme.labels->ttf.data(), theme.labels->ttf.size());
+  if (numerals == nullptr || labels == nullptr) {
+    return 0;
+  }
+
+  // Every character a field can hold, at every size a field is set in.
+  static const char* const glyphs = "0123456789:%.-ppmAPM°CF";
+
+  std::size_t worst = 0;
+  for (std::size_t e = 0; e < kEmphasisCount; ++e) {
+    for (const auto unit :
+         {Display::Temperature::Unit::Celsius, Display::Temperature::Unit::Fahrenheit}) {
+      const ReadoutFit fit = readout_fit(numerals, labels, theme, Emphasis(e), unit);
+      for (const double size : {fit.heroSize, fit.unitSize, fit.footerSize}) {
+        SFT sft{};
+        sft.font = numerals;
+        sft.xScale = size;
+        sft.yScale = size;
+        sft.flags = SFT_DOWNWARD_Y;
+        for (const char* p = glyphs; *p != '\0'; ++p) {
+          SFT_Glyph gid;
+          SFT_GMetrics gm{};
+          if (sft_lookup(&sft, static_cast<unsigned char>(*p), &gid) < 0 || gid == 0 ||
+              sft_gmetrics(&sft, gid, &gm) < 0) {
+            continue;
+          }
+          worst = std::max(worst, std::size_t(gm.minWidth) * std::size_t(gm.minHeight));
+        }
+      }
+    }
+  }
+
+  if (labels != numerals) {
+    sft_freefont(labels);
+  }
+  sft_freefont(numerals);
+  return worst;
+}
+
+std::size_t theme_index(const Display& display) {
+  return display.theme ? std::size_t(display.theme - themes) : 0;
+}
+
 picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
-  const std::size_t start = display.font ? std::size_t(display.font - fonts) : 0;
+  const std::size_t start = theme_index(display);
   auto i = start;
   do {
-    display.font = fonts + i;
-    display.setCustomMessage(font_name_message);
+    display.theme = themes + i;
+    display.setCustomMessage(theme_name_message(themes[i]));
     display.notifyOfUpdate();
     co_await picoro::sleep_for(ctx, std::chrono::seconds(3));
-    i = (i + 1) % std::size(fonts);
+    i = (i + 1) % kThemeCount;
   } while (i != start);
 
-  display.font = fonts + start;
+  display.theme = themes + start;
   display.clearCustomMessage();
   display.notifyOfUpdate();
 }
@@ -212,31 +290,36 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Cons
   Button button({.ctx = ctx, .gpio_pin = peripherals.font_button_gpio});
   for (;;) {
     co_await button;
-    const std::size_t current = display.font ? std::size_t(display.font - fonts) : 0;
-    display.font = fonts + (current + 1) % std::size(fonts);
-    console.printf("font: %s (%d bytes)\n", display.font->name, int(display.font->ttf.size()));
+    display.theme = themes + (theme_index(display) + 1) % kThemeCount;
+    console.printf("theme: %s (%s numerals, %s labels)\n", display.theme->name,
+                   display.theme->numerals->name, display.theme->labels->name);
 
-    display.setCustomMessage(font_name_message);
+    display.setCustomMessage(theme_name_message(*display.theme));
     display.notifyOfUpdate();
     commit_font(ctx, console, store, timezone, display, display.customMessageID()).detach();
   }
 }
 
-picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx,
-                                                        picoline::Console& console,
-                                                        SettingsStore& store, Timezone& timezone,
-                                                        Display& display) {
+// The button that used to toggle C and F now cycles which measurement the
+// readout is about. The unit moved to the console ("set unit C"), because
+// `Button` reports one press per release and has no notion of a long one.
+//
+// A press changes the icon and the header, which are chrome, so it costs a
+// full refresh -- several seconds. Hence the same shape as the theme button:
+// show a modal immediately, and let a linger coalesce a burst of presses into
+// one refresh rather than four.
+picoro::Coroutine<void> monitor_emphasis_button(async_context_t* ctx, picoline::Console& console,
+                                                SettingsStore& store, Timezone& timezone,
+                                                Display& display) {
   Button button({.ctx = ctx, .gpio_pin = peripherals.temperature_unit_button_gpio});
   for (;;) {
     co_await button;
-    console.printf("You pressed the button.\n");
-    if (display.temperature.unit == Display::Temperature::Unit::Celsius) {
-      display.temperature.unit = Display::Temperature::Unit::Fahrenheit;
-    } else {
-      display.temperature.unit = Display::Temperature::Unit::Celsius;
-    }
+    display.emphasis = Emphasis((int(display.emphasis) + 1) % int(kEmphasisCount));
+    console.printf("emphasis: %s\n", emphasis_name(display.emphasis));
+
+    display.setCustomMessage(emphasis_name_message(display.emphasis));
     display.notifyOfUpdate();
-    save_settings(console, store, timezone, display);
+    commit_font(ctx, console, store, timezone, display, display.customMessageID()).detach();
   }
 }
 
@@ -354,6 +437,19 @@ void print_help(picoline::Console& console) {
     "show font\n"
     "show fonts             list the supported fonts by number\n"
     "set font <number>      set the current font by number\n"
+    "show emphasis\n"
+    "set emphasis <co2|temperature|humidity|time>   which measurement is the big one\n"
+    "cycle emphasis         what the front button does\n"
+    "set unit <C|F>         temperature unit (the button that used to do this now cycles emphasis)\n"
+    "show chrome\n"
+    "set chrome <gray|mono>  draw the readout's icon and header in grayscale or not\n"
+    "show date fit          per theme, how wide the longest possible date is\n"
+    "show readout fit       per theme and emphasis, the hero size and whether anything spills\n"
+    "show memory            free heap, and the largest block the readout will ask for\n"
+    "show partials\n"
+    "set partials <n>       differential updates before a flushing full refresh\n"
+    "show sensor log\n"
+    "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
@@ -384,6 +480,7 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
   console.printf("font          %s\n", settings.font);
   console.printf("time zone     %s\n", settings.time_zone);
   console.printf("unit          %c\n", settings.temperature_unit);
+  console.printf("emphasis      %s\n", emphasis_name(display.emphasis));
   console.printf("rotation      %d\n", settings.upside_down ? 180 : 0);
   if (store.slot() < 0) {
     console.printf("stored in     nothing stored yet\n");
@@ -396,6 +493,12 @@ void show_local_time(Timezone& timezone, Display& display, const DS3231::Datetim
   DS3231::Datetime local;
   if (timezone.localize(utc, &local)) {
     display.time = to_12_hour(local);
+    // The date too, for the clock's header. It changes once a day, at local
+    // midnight, and it is chrome -- so the display server treats a change here
+    // as a reason to redraw the whole screen rather than to partial-update it.
+    display.date = {.month = std::uint8_t(local.month),
+                    .day = std::uint8_t(local.day),
+                    .day_of_week = std::uint8_t(local.day_of_week)};
     display.notifyOfUpdate();
   }
 }
@@ -418,6 +521,11 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_datetime = "set datetime ";
   constexpr std::string_view set_timezone = "set timezone ";
   constexpr std::string_view set_font = "set font ";
+  constexpr std::string_view set_emphasis = "set emphasis ";
+  constexpr std::string_view set_unit = "set unit ";
+  constexpr std::string_view set_chrome = "set chrome ";
+  constexpr std::string_view set_sensor_log = "set sensor log ";
+  constexpr std::string_view set_partials = "set partials ";
   constexpr std::string_view set_rotation = "set rotation ";
   constexpr std::string_view display_kermit = "display kermit";
   constexpr std::string_view display_ceiling_cat = "display ceiling cat";
@@ -577,8 +685,10 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "font demo") {
     font_demo(ctx, display).detach();
   } else if (line == "show font" || line == "show fonts") {
-    for (std::size_t i = 0; i < std::size(fonts); ++i) {
-      console.printf("%d %s %s\n", int(i), (fonts + i == display.font ? "(current)" : "         "), fonts[i].name);
+    for (std::size_t i = 0; i < kThemeCount; ++i) {
+      console.printf("%d %s %-12s  %s / %s\n", int(i),
+                     themes + i == display.theme ? "(current)" : "         ", themes[i].name,
+                     themes[i].numerals->name, themes[i].labels->name);
     }
   } else if (line.starts_with(set_font)) {
     const auto suffix = line.substr(set_font.size());
@@ -589,13 +699,188 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       console.printf("Invalid font number: %.*s\n", int(suffix.size()), suffix.data());
       return;
     }
-    if (i >= std::size(fonts)) {
+    if (i >= kThemeCount) {
       console.printf("Font number (%d) out of range. See \"show fonts\".\n", int(i));
       return;
     }
-    display.font = fonts + i;
+    display.theme = themes + i;
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
+  } else if (line == "show emphasis") {
+    console.printf("%s\n", emphasis_name(display.emphasis));
+  } else if (line == "cycle emphasis") {
+    display.emphasis = Emphasis((int(display.emphasis) + 1) % int(kEmphasisCount));
+    console.printf("%s\n", emphasis_name(display.emphasis));
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line.starts_with(set_emphasis)) {
+    char wanted[16];
+    const auto suffix = line.substr(set_emphasis.size());
+    std::snprintf(wanted, sizeof wanted, "%.*s", int(suffix.size()), suffix.data());
+    if (Emphasis parsed; parse_emphasis(wanted, &parsed)) {
+      display.emphasis = parsed;
+      console.printf("%s\n", emphasis_name(display.emphasis));
+      display.notifyOfUpdate();
+      save_settings(console, store, timezone, display);
+    } else {
+      console.printf("expected co2, temperature, humidity or time\n");
+    }
+  } else if (line.starts_with(set_unit)) {
+    const auto suffix = line.substr(set_unit.size());
+    if (suffix == "C" || suffix == "c") {
+      display.temperature.unit = Display::Temperature::Unit::Celsius;
+    } else if (suffix == "F" || suffix == "f") {
+      display.temperature.unit = Display::Temperature::Unit::Fahrenheit;
+    } else {
+      console.printf("expected C or F\n");
+      return;
+    }
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show chrome") {
+    console.printf("%s\n", chrome_grayscale() ? "grayscale" : "mono");
+  } else if (line.starts_with(set_chrome)) {
+    const auto suffix = line.substr(set_chrome.size());
+    if (suffix == "gray" || suffix == "grayscale") {
+      set_chrome_grayscale(true);
+    } else if (suffix == "mono") {
+      set_chrome_grayscale(false);
+    } else {
+      console.printf("expected gray or mono\n");
+      return;
+    }
+    console.printf("%s\n", chrome_grayscale() ? "grayscale" : "mono");
+    display.requestFullRefresh();
+    display.notifyOfUpdate();
+  } else if (line == "show partials") {
+    console.printf("%d partial updates per full refresh\n", partials_per_full_setting());
+  } else if (line.starts_with(set_partials)) {
+    const auto suffix = line.substr(set_partials.size());
+    std::ispanstream stream(suffix);
+    int n = 0;
+    stream >> n;
+    if (!stream || n < 1 || n > 200) {
+      console.printf("expected a count from 1 to 200\n");
+      return;
+    }
+    set_partials_per_full(n);
+    console.printf("%d partial updates per full refresh\n", partials_per_full_setting());
+  } else if (line == "show sensor log") {
+    console.printf("%s\n", sensor_log_enabled ? "on" : "off");
+  } else if (line.starts_with(set_sensor_log)) {
+    const auto suffix = line.substr(set_sensor_log.size());
+    if (suffix == "on") {
+      sensor_log_enabled = true;
+    } else if (suffix == "off") {
+      sensor_log_enabled = false;
+    } else {
+      console.printf("expected on or off\n");
+      return;
+    }
+    console.printf("%s\n", sensor_log_enabled ? "on" : "off");
+  } else if (line == "show memory") {
+    // Worth having on the console because a failed allocation is not
+    // recoverable here: PICO_MALLOC_PANIC turns it into "*** PANIC *** Out of
+    // memory", so the only useful moment to notice a tight heap is before it
+    // runs out. The largest single block the readout needs is libschrift's
+    // per-glyph cell buffer, which is width x height x 8 bytes for the biggest
+    // numeral a theme draws -- around 72 KiB.
+    const char* const break_now = static_cast<const char*>(sbrk(0));
+    const std::ptrdiff_t untouched = &__StackLimit - break_now;
+    console.printf("heap untouched %ld bytes (%.1f KiB) -- the tail sbrk has not grown into;\n",
+                   long(untouched), double(untouched) / 1024);
+    console.printf("               freed blocks inside the arena are reusable and not counted\n");
+    console.printf("raster arena   %d cells, %d bytes\n", int(schrift_arena_cells()),
+                   int(schrift_arena_cells() * 8));
+    console.printf("largest glyph, per theme, over every size and character it sets:\n");
+    for (const Theme& theme : themes) {
+      const std::size_t pixels = largest_glyph_pixels(theme);
+      console.printf("  %-12s %6u px  %s\n", theme.name, unsigned(pixels),
+                     pixels <= schrift_arena_cells() ? "fits the arena"
+                                                     : "FALLS BACK TO THE HEAP");
+    }
+  } else if (line == "show readout fit") {
+    // Every theme, every emphasis, against readings chosen to be awkward: the
+    // narrowest and widest digits, both meridiems, both temperature units.
+    // The rectangles come from a synthetic worst case, so nothing here should
+    // spill outside one -- a field that does is one a differential update
+    // leaves half-erased on the glass.
+    static const SensorReading probes[] = {
+        {.time = {1, 1, Display::Time::Meridiem::AM},
+         .co2_ppm = 1,
+         .temperature = {-40.0f, Display::Temperature::Unit::Celsius},
+         .humidity_percent = 1,
+         .date = {}},
+        {.time = {12, 59, Display::Time::Meridiem::PM},
+         .co2_ppm = 9999,
+         .temperature = {60.0f, Display::Temperature::Unit::Fahrenheit},
+         .humidity_percent = 99,
+         .date = {}},
+        {.time = {11, 11, Display::Time::Meridiem::AM},
+         .co2_ppm = 1111,
+         .temperature = {11.0f, Display::Temperature::Unit::Celsius},
+         .humidity_percent = 11,
+         .date = {}},
+        {.time = {10, 47, Display::Time::Meridiem::PM},
+         .co2_ppm = 415,
+         .temperature = {22.2f, Display::Temperature::Unit::Fahrenheit},
+         .humidity_percent = 48,
+         .date = {}},
+    };
+
+    int spilled = 0;
+    for (const Theme& theme : themes) {
+      SFT_Font* const numerals =
+          sft_loadmem(theme.numerals->ttf.data(), theme.numerals->ttf.size());
+      SFT_Font* const labels =
+          theme.labels == theme.numerals
+              ? numerals
+              : sft_loadmem(theme.labels->ttf.data(), theme.labels->ttf.size());
+      if (numerals == nullptr || labels == nullptr) {
+        console.printf("%-12s  cannot load\n", theme.name);
+        continue;
+      }
+
+      for (std::size_t e = 0; e < kEmphasisCount; ++e) {
+        const Emphasis emphasis = Emphasis(e);
+        const ReadoutFit fit =
+            readout_fit(numerals, labels, theme, emphasis, display.temperature.unit);
+        int worst = 0;
+        for (const SensorReading& probe : probes) {
+          worst = std::max(worst, readout_overflow(numerals, labels, theme, emphasis, fit, probe));
+        }
+        spilled += worst > 0;
+        console.printf("%-12s %-12s  hero %3dx%-3d  footer em %2d unit %2d  header em %2d  %s\n",
+                       theme.name, emphasis_name(emphasis), fit.hero.width, fit.hero.height,
+                       int(fit.footerSize), int(fit.footerUnitSize),
+                       int(readout_header_size(labels, theme, emphasis, display.date)),
+                       worst ? "SPILLS" : "ok");
+      }
+
+      if (labels != numerals) {
+        sft_freefont(labels);
+      }
+      sft_freefont(numerals);
+    }
+    console.printf("%s\n", spilled ? "SOME FIELDS SPILL OUTSIDE THEIR RECTANGLE"
+                                    : "every field stays inside its rectangle");
+  } else if (line == "show date fit") {
+    // The header sets the date at the same size as the other labels, so its
+    // format has to be one whose worst case fits. This is what says whether a
+    // newly added face has broken that.
+    for (const Theme& theme : themes) {
+      SFT_Font* const face =
+          sft_loadmem(theme.labels->ttf.data(), theme.labels->ttf.size());
+      if (face == nullptr) {
+        console.printf("%-12s  cannot load %s\n", theme.name, theme.labels->name);
+        continue;
+      }
+      const DateFitReport report = readout_widest_date(face, theme);
+      console.printf("%-12s  cap %2d  %3d of %3d px  %s%s\n", theme.name, report.cap,
+                     report.widest, report.available, report.example,
+                     report.widest > report.available ? "   TOO WIDE" : "");
+      sft_freefont(face);
+    }
   } else if (line == "show rotation") {
     console.printf("%d\n", display.upside_down ? 180 : 0);
   } else if (line.starts_with(set_rotation)) {
@@ -750,8 +1035,10 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     if (!time_is_good) {
       console.printf("ds3231: cannot read the time\n");
     } else {
-      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
-                     now.hour, now.minute, now.second);
+      if (sensor_log_enabled) {
+        console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month,
+                       now.day, now.hour, now.minute, now.second);
+      }
       show_local_time(timezone, display, now);
     }
 
@@ -777,8 +1064,10 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
                                                          &humidity_m_percent)) {
         console.printf("scd41: cannot read measurement: error %d\n", rc);
       } else {
-        console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
-                       temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        if (sensor_log_enabled) {
+          console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
+                         temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        }
         display.co2_ppm = co2_ppm;
         updated = true;
       }
@@ -789,7 +1078,9 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     if (const int rc = co_await sht45.measure(&celsius, &humidity_percent)) {
       console.printf("sht45: cannot read measurement: error %d\n", rc);
     } else {
-      console.printf("sht45: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      if (sensor_log_enabled) {
+        console.printf("sht45: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      }
       display.temperature.celsius = celsius;
       display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
       updated = true;
@@ -869,9 +1160,11 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
     // pin sits on a 1:1 divider.
     const vbat::Record sample = vbat::measure(0);
     const float volts = sample.mean * (3.3f / (1 << 12)) * 2;
-    console.printf("battery: %.3f V (mean code %.2f, sd %.2f, min %hu, max %hu)\n",
-                   double(volts), double(sample.mean), double(sample.stddev), sample.min,
-                   sample.max);
+    if (sensor_log_enabled) {
+      console.printf("battery: %.3f V (mean code %.2f, sd %.2f, min %hu, max %hu)\n",
+                     double(volts), double(sample.mean), double(sample.stddev), sample.min,
+                     sample.max);
+    }
   }
 }
 
@@ -990,7 +1283,7 @@ int main() {
     },
     display_server(console, eink, display),
     monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display),
-    monitor_temperature_unit_button(ctx, console, store, timezone, display),
+    monitor_emphasis_button(ctx, console, store, timezone, display),
     monitor_power(ctx, console),
     monitor_font_button(ctx, console, store, timezone, display));
 }

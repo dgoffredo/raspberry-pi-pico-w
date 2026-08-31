@@ -9,7 +9,9 @@
 #include <picoro/sleep.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstdio>
 
 namespace {
 
@@ -20,71 +22,104 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 constexpr std::chrono::seconds font_preview_linger{3};
 
 // The modal is a fixed size, so that its border lands in the same place for
-// every font instead of shrink-wrapping the name and stranding the previous
+// every theme instead of shrink-wrapping the name and stranding the previous
 // border on the screen.
 //
-// It therefore has to fit the widest name at its own size, measured as the ink
-// each name actually lays down at the scale below:
-//
-//     Comic Sans   size 46   248 x 39
-//     Lato Light   size 50   211 x 48   <- tallest
-//     Noto Serif   size 48   232 x 39
-//     Purisa       size 42   128 x 40
-//     Ubuntu Bold  size 48   277 x 40   <- widest
-//
-// So 277 x 48 of ink, plus about 20 px of padding on every side. Re-measure
-// after changing any name, any `size` in fonts.h, or `modal_font_scale`: the
-// numbers above are for a 400x300 panel and were already stale once, from back
-// when the sizes suited the 2.66" one.
-constexpr int modal_width = 320;
+// It therefore has to fit the widest name at its own size, in its own face,
+// which is what `show theme sizes` on the console prints. Re-measure after
+// adding a theme, renaming one, or changing any `modalSize` in fonts.h -- the
+// numbers were already stale once, from back when they suited the 2.66" panel.
+// The name is drawn shrink-to-fit inside the box, so an overlong one is
+// legible rather than clipped, but the box is the size it is.
+constexpr int modal_width = 340;
 constexpr int modal_height = 88;
+constexpr int modal_padding = 16;
 
 constexpr double modal_font_scale = 1.0;
 
 }  // namespace
 
-Display::Refresh font_name_message(adafruit::GFX& eink, const FontInfo& font_info,
-                                   SFT_Font* font) {
-  const dithered_text::TextLine lines[] = {{font_info.name, font_info.size * modal_font_scale}};
-  dithered_text::Layout layout{
-      .marginX = 0,
-      .offsetY = 0,
-      .extraLeading = 0,
-      .dither = false,
-      .roundUpThreshold = font_info.roundUpThreshold,
-  };
+// A word in a bordered white box in the middle of the screen, drawn in
+// whichever face the display server has loaded -- so the theme modal announces
+// a theme in its own numerals, which is the point of it.
+//
+// `text` is copied, because the message outlives the call that built it.
+namespace {
 
-  const auto measure = [&](const dithered_text::Layout& lay) {
-    return dithered_text::render(font, eink.width(), eink.height(), lines, mono,
-                                 [](int, int, unsigned) {}, lay);
-  };
+Display::CustomMessage modal_message(const char* text) {
+  std::array<char, 32> owned{};
+  std::snprintf(owned.data(), owned.size(), "%s", text);
 
-  const int box_x = (eink.width() - modal_width) / 2;
-  const int box_y = (eink.height() - modal_height) / 2;
-  eink.fillRect(box_x, box_y, modal_width, modal_height, adafruit::EPD_WHITE);
-  eink.drawRect(box_x, box_y, modal_width, modal_height, adafruit::EPD_BLACK);
+  return [owned](adafruit::EPD& eink, const FontInfo& font_info, SFT_Font* font) {
+    dithered_text::Layout layout{
+        .marginX = 0,
+        .offsetY = 0,
+        .extraLeading = 0,
+        .dither = false,
+        // The face's own default: the modal is the one place that draws a face
+        // without a theme around it. See fonts.h.
+        .roundUpThreshold = font_info.roundUpThreshold,
+    };
 
-  int left = eink.width(), top = eink.height(), right = 0, bottom = 0;
-  for (const auto& line : measure(layout)) {
-    for (const auto& [x, y, width, height] : line.boundingBoxes) {
-      left = std::min(left, x);
-      top = std::min(top, y);
-      right = std::max(right, x + width);
-      bottom = std::max(bottom, y + height);
+    int left = 0, top = 0, right = 0, bottom = 0;
+    const auto ink = [&](double size) {
+      const dithered_text::TextLine lines[] = {{owned.data(), size}};
+      left = eink.width();
+      top = eink.height();
+      right = 0;
+      bottom = 0;
+      for (const auto& line : dithered_text::render(font, eink.width(), eink.height(), lines,
+                                                    mono, [](int, int, unsigned) {}, layout)) {
+        for (const auto& [x, y, width, height] : line.boundingBoxes) {
+          left = std::min(left, x);
+          top = std::min(top, y);
+          right = std::max(right, x + width);
+          bottom = std::max(bottom, y + height);
+        }
+      }
+      return left < right && top < bottom;
+    };
+
+    const int box_x = (eink.width() - modal_width) / 2;
+    const int box_y = (eink.height() - modal_height) / 2;
+    eink.fillRect(box_x, box_y, modal_width, modal_height, adafruit::EPD_WHITE);
+    eink.drawRect(box_x, box_y, modal_width, modal_height, adafruit::EPD_BLACK);
+
+    // Shrink to fit rather than clip: a word that outgrows the box should come
+    // out smaller, not halved. "CARBON DIOXIDE" is why this is here.
+    double size = font_info.modalSize * modal_font_scale;
+    for (int attempt = 0; attempt < 6; ++attempt) {
+      if (!ink(size)) {
+        return Display::Refresh::partial;
+      }
+      const double scale = std::min(double(modal_width - 2 * modal_padding) / (right - left),
+                                    double(modal_height - 2 * modal_padding) / (bottom - top));
+      if (scale >= 1.0) {
+        break;
+      }
+      size *= scale * 0.99;
     }
-  }
-  if (left >= right || top >= bottom) {
+
+    layout.marginX = box_x + (modal_width - (right - left)) / 2 - left;
+    layout.offsetY = box_y + (modal_height - (bottom - top)) / 2 - top;
+
+    const dithered_text::TextLine lines[] = {{owned.data(), size}};
+    dithered_text::render(font, eink.width(), eink.height(), lines, mono,
+                          [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
+                          layout);
+
     return Display::Refresh::partial;
-  }
+  };
+}
 
-  layout.marginX = box_x + (modal_width - (right - left)) / 2 - left;
-  layout.offsetY = box_y + (modal_height - (bottom - top)) / 2 - top;
+}  // namespace
 
-  dithered_text::render(font, eink.width(), eink.height(), lines, mono,
-                        [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
-                        layout);
+Display::CustomMessage theme_name_message(const Theme& theme) {
+  return modal_message(theme.name);
+}
 
-  return Display::Refresh::partial;
+Display::CustomMessage emphasis_name_message(Emphasis emphasis) {
+  return modal_message(emphasis_label(emphasis));
 }
 
 picoro::Coroutine<void> commit_font(async_context_t* ctx, picoline::Console& console,

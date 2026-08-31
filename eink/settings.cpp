@@ -25,7 +25,13 @@ struct alignas(FLASH_PAGE_SIZE) Record {
   char upside_down;
   char font[64];
   char time_zone[64];
-  char wifi_ssid[32];
+  // Taken from the front of what used to be `wifi_ssid[32]`. Every record ever
+  // written has a zero here: `gather_settings` memsets, and nothing in the
+  // firmware has ever filled the wifi fields. So the bytes the CRC covers are
+  // unchanged and an old record stays valid -- no version bump, and a zero
+  // reads back as "not set". Same trick as `upside_down` above.
+  char emphasis;
+  char wifi_ssid[31];
   char wifi_password[64];
   std::uint32_t crc32;
 };
@@ -60,6 +66,7 @@ void encode(const Settings& settings, Record* record) {
   record->version = current_version;
   record->temperature_unit = settings.temperature_unit;
   record->upside_down = settings.upside_down;
+  record->emphasis = settings.emphasis;
   std::memcpy(record->font, settings.font, sizeof record->font);
   std::memcpy(record->time_zone, settings.time_zone, sizeof record->time_zone);
   std::memcpy(record->wifi_ssid, settings.wifi_ssid, sizeof record->wifi_ssid);
@@ -71,6 +78,7 @@ void decode(const Record& record, Settings* settings) {
   std::memset(settings, 0, sizeof *settings);
   settings->temperature_unit = record.temperature_unit;
   settings->upside_down = record.upside_down;
+  settings->emphasis = record.emphasis;
   std::memcpy(settings->font, record.font, sizeof settings->font);
   std::memcpy(settings->time_zone, record.time_zone, sizeof settings->time_zone);
   std::memcpy(settings->wifi_ssid, record.wifi_ssid, sizeof settings->wifi_ssid);

@@ -10,6 +10,9 @@
 #include <images/calibration.inc>
 #include <images/ceiling-cat.inc>
 #include <images/derposaurus.inc>
+#include <images/icon-co2.inc>
+#include <images/icon-humidity.inc>
+#include <images/icon-temperature.inc>
 #include <images/kermit.inc>
 
 inline constexpr Image2Bit kermit{
@@ -29,3 +32,23 @@ inline constexpr Image2Bit awesome{
 
 inline constexpr Image2Bit derposaurus{
     .width = derposaurus_width, .height = derposaurus_height, .pixels = derposaurus_pixels};
+
+// The readout's mode indicators, 60x60 line art. Sixty pixels is a floor: at
+// 48 the molecule loses its bonds and its hollow centre and reads as two dots,
+// which is what keeps the header band the height it is. Drawn as grayscale
+// chrome, never as mono text -- line this thin does not survive a threshold.
+//
+// Sources are Noun Project SVGs (noun-carbon-dioxide-15244,
+// noun-temperature-1979336, noun-hygrometer-3983382), rasterized at high
+// density and downsampled; their attribution band is cropped off, so the
+// attribution lives here.
+inline constexpr Image2Bit icon_co2{
+    .width = icon_co2_width, .height = icon_co2_height, .pixels = icon_co2_pixels};
+
+inline constexpr Image2Bit icon_temperature{.width = icon_temperature_width,
+                                            .height = icon_temperature_height,
+                                            .pixels = icon_temperature_pixels};
+
+inline constexpr Image2Bit icon_humidity{.width = icon_humidity_width,
+                                         .height = icon_humidity_height,
+                                         .pixels = icon_humidity_pixels};

@@ -2,6 +2,7 @@
 
 #include <fonts.h>
 #include <picoline.h>
+#include <theme.h>
 
 #include <adafruit/EPD.h>
 #include <adafruit/panels/ThinkInk_420_Grayscale4_MFGN.h>
@@ -55,7 +56,21 @@ public:
         std::uint8_t display() const;
     } temperature;
     std::uint8_t humidity_percent;
-    const FontInfo* font;
+
+    // Local calendar date, for the clock's header. `day_of_week` is
+    // Sunday-based and 1-origin, as `Timezone::localize` produces it; zero
+    // means the clock has not been read yet, and the header falls back to
+    // saying TIME.
+    struct Date {
+        std::uint8_t month;
+        std::uint8_t day;
+        std::uint8_t day_of_week;
+    } date;
+
+    // What the readout looks like, and which measurement it is about. Null
+    // theme means the first one.
+    const Theme* theme;
+    Emphasis emphasis;
     // Turn the picture 180 degrees, for reading the box upside down. The panel
     // has no orientation of its own; this is half a turn on top of whatever
     // rotation puts it the right way up (see `kUprightRotation`), applied in
@@ -150,6 +165,20 @@ private:
     bool dirty;
     bool panel_busy;
 };
+
+// Whether the readout's chrome is drawn in four-level grayscale. Grayscale is
+// what rescues the icon's thin line art; mono draws the same layout in black
+// and white. The grayscale layer is the one part of this design that cannot be
+// verified by reading code, so it is switchable from the console rather than
+// only at compile time.
+void set_chrome_grayscale(bool grayscale);
+bool chrome_grayscale();
+
+// How many differential updates before a flushing full refresh. Every partial
+// leaves residue and it accumulates, so this trades ghosting against flashing
+// -- a judgement that belongs on the glass, not in a constant.
+void set_partials_per_full(int partials);
+int partials_per_full_setting();
 
 picoro::Coroutine<void> display_server(
     picoline::Console& console,
