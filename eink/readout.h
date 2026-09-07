@@ -62,6 +62,11 @@ struct ReadoutFit {
   Display::Rect hero;
   Display::Rect footer[3];
 
+  // The clock face's gutter, or zero width when the icon is one of the three
+  // that never move. A live clock has to be repainted every minute, so unlike
+  // the other icons it cannot be chrome.
+  Display::Rect clock;
+
   // Where the footer's unit sits relative to its cell's field, and where the
   // hero's value and unit go, in panel coordinates. `heroFieldWidth`
   // is the template's ink -- the field -- which is what the value is aligned

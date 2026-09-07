@@ -108,6 +108,8 @@ constexpr int kProportionalPad = 2;
 constexpr double kFooterUnitScale = 0.62;
 constexpr int kFooterUnitGap = 5;
 
+constexpr double kPi = 3.14159265358979323846;
+
 // ------------------------------------------------------------------ text
 //
 // `dithered_text::render` lays out from a top-left origin and reports where
@@ -554,10 +556,21 @@ void header_text(Emphasis emphasis, const Display::Date& date, char* out, std::s
   std::snprintf(out, size, "%s", emphasis_label(emphasis));
 }
 
-// The clock's mode indicator. Drawn rather than blitted: there is no clock
-// among the pictures, and FontAwesome's is a different stroke weight from the
-// line art beside it.
-void clock_icon(adafruit::GFX& eink, int x, int y, int size, unsigned color) {
+// The clock's mode indicator, showing `time`. Drawn rather than blitted: there
+// is no clock among the pictures, and FontAwesome's is a different stroke
+// weight from the line art beside it -- and a blitted one could not move.
+//
+// This is the one icon that is a FIELD rather than chrome: it changes every
+// minute, so it is drawn strictly in black and white and lives in the layer a
+// differential update owns. It costs nothing to do so, because it was already
+// pure EPD_BLACK on EPD_WHITE, and those two encode identically in bank 1 in
+// both ink modes -- so the baseline a grayscale full refresh leaves behind
+// describes this gutter exactly.
+//
+// Angles are the screen's: zero at 3 o'clock, increasing clockwise with y
+// down, so a dial position of `d` hours is (d * 30 - 90) degrees.
+void clock_icon(adafruit::GFX& eink, int x, int y, int size, const Display::Time& time,
+                unsigned color) {
   const int cx = x + size / 2;
   const int cy = y + size / 2;
   const int r = size / 2 - 3;
@@ -566,24 +579,22 @@ void clock_icon(adafruit::GFX& eink, int x, int y, int size, unsigned color) {
   eink.drawCircle(cx, cy, r - 1, color);
   eink.drawCircle(cx, cy, r - 2, color);
 
-  // Ten past ten, the angle every watch advertisement uses: the one
-  // arrangement where both hands are unambiguous at any size.
-  //
-  // Angles are measured the way the screen measures them -- zero at 3 o'clock,
-  // increasing clockwise with y down -- so a dial position of `d` hours is
-  // (d * 30 - 90) degrees. The hour hand was at 240 degrees, which is 11
-  // o'clock, not 10: with the shorter hand at 11 and the longer at 2 the face
-  // read as some odd time rather than as a clock.
-  //
-  //   hour   at 10:10 the hour hand has moved 5 degrees past the 10 -> 305 deg
-  //          on the dial -> 215 deg on screen -> 3.752 rad
-  //   minute at 10 -> 60 deg on the dial -> -30 deg on screen -> -0.524 rad
-  const double hands[2][2] = {{3.752, 0.50}, {-0.524, 0.72}};
+  // The hour hand creeps through the hour, or it would sit on the 10 at 10:59
+  // and jump an hour at once -- the tell of a clock face that is decoration
+  // rather than a clock.
+  const double hour_dial = (time.hour12 % 12) * 30.0 + time.minute * 0.5;
+  const double minute_dial = time.minute * 6.0;
+
+  // Shorter for the hour, longer for the minute: at 12:00 and again at 6:30
+  // the two nearly coincide, and length is the only thing left to tell them
+  // apart.
+  const double hands[2][2] = {{hour_dial, 0.50}, {minute_dial, 0.72}};
   for (const auto& hand : hands) {
+    const double angle = (hand[0] - 90.0) * kPi / 180.0;
     const int reach = int(hand[1] * r);
     for (int i = 0; i <= reach; ++i) {
-      const int px = cx + int(std::lround(std::cos(hand[0]) * i));
-      const int py = cy + int(std::lround(std::sin(hand[0]) * i));
+      const int px = cx + int(std::lround(std::cos(angle) * i));
+      const int py = cy + int(std::lround(std::sin(angle) * i));
       // Three, matching the ring. At two the hands read as hairlines against
       // it, which is half of why the face looked wrong.
       eink.fillRect(px - 1, py - 1, 3, 3, color);
@@ -700,6 +711,13 @@ ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                           kFooterHeight};
   }
 
+  // The icon gutter is a field only for the clock -- the other three icons are
+  // grayscale pictures that never change, so they stay chrome. Zero width says
+  // "not a field", which is what `draw_chrome` and `draw_fields` both read.
+  if (emphasis == Emphasis::Time) {
+    fit.clock = {kIconX, kIconY, kIconSize, kIconSize};
+  }
+
   fit.valid = true;
   return fit;
 }
@@ -746,13 +764,11 @@ void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emph
   if (const Image2Bit* icon = emphasis_icon(emphasis)) {
     draw_image(eink, *icon, kIconX + (kIconSize - icon->width) / 2,
                kIconY + (kIconSize - icon->height) / 2);
-  } else {
-    // EPD_BLACK, like the blitted icons beside it. Drawn at EPD_DARK it came
-    // out visibly washed out next to them -- the pictures carry their own
-    // levels up to full ink, so a hand-drawn mark at level 2 is a shade
-    // lighter than the mark it is standing in for.
-    clock_icon(eink, kIconX, kIconY, kIconSize, adafruit::EPD_BLACK);
   }
+  // ...and when there is none, the clock, which `draw_fields` draws instead:
+  // it moves every minute, so it belongs to the layer that can repaint without
+  // a full refresh. `fillScreen` above has already left its gutter as paper,
+  // which is exactly what this function owes a field rectangle.
 
   // Sit the label's CAP on the icon's centre, not its line box, or a face with
   // a deep descender rides high beside the mark.
@@ -794,6 +810,14 @@ void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, cons
   const dithered_text::Layout label_layout = layout_for(theme, true);
 
   const Field hero = field_of(data, emphasis);
+
+  // The live clock face, when the clock is the hero. EPD_BLACK on EPD_WHITE
+  // and nothing between, so a differential update can carry it.
+  if (fit.clock.width > 0) {
+    eink.fillRect(fit.clock.x, fit.clock.y, fit.clock.width, fit.clock.height,
+                  adafruit::EPD_WHITE);
+    clock_icon(eink, fit.clock.x, fit.clock.y, fit.clock.width, data.time, adafruit::EPD_BLACK);
+  }
 
   // Clear to paper first: a differential update carries what changed, and a
   // digit that shrank has to be un-drawn as well as the new one drawn.
