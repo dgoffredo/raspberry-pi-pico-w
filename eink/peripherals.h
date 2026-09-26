@@ -17,8 +17,8 @@ struct Peripherals {
   I2CBus sht45_ds3231_scd41_bus;
 
   unsigned ds3231_alarm_gpio;
-  unsigned temperature_unit_button_gpio;
-  unsigned font_button_gpio;
+  // TODO unsigned temperature_unit_button_gpio;
+  // TODO unsigned font_button_gpio;
   unsigned vbus_sense_gpio;
   unsigned vbat_sense_gpio;
 };
@@ -47,9 +47,9 @@ inline constexpr Peripherals peripherals = {
         .baud_rate_hz = 100 * 1000,
     },
 
-    .ds3231_alarm_gpio = 5,
-    .temperature_unit_button_gpio = 6,
-    .font_button_gpio = 9,
-    .vbus_sense_gpio = 12,
+    .ds3231_alarm_gpio = 24,
+    // TODO .temperature_unit_button_gpio = 6,
+    // TODO .font_button_gpio = 9,
+    .vbus_sense_gpio = 10,
     .vbat_sense_gpio = 28, // ADC2
 };
