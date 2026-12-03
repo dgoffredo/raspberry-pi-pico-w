@@ -25,7 +25,7 @@ namespace {
 // Tunable from the console (`set partials`) because the right value is a
 // judgement about how much ghosting is worse than how much flashing, and that
 // is not a thing to decide away from the glass.
-int partials_per_full = 15;
+int partials_per_full = 8;
 
 
 // The rotation that puts the panel the way up the readout is laid out for.
