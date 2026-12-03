@@ -522,24 +522,6 @@ void print_timezone(picoline::Console& console, DS3231& clock, Timezone& timezon
 
 void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& clock, SettingsStore& store,
                     Timezone& timezone, Display& display, std::string_view line) {
-  constexpr std::string_view set_datetime = "set datetime ";
-  constexpr std::string_view set_timezone = "set timezone ";
-  constexpr std::string_view set_font = "set font ";
-  constexpr std::string_view set_emphasis = "set emphasis ";
-  constexpr std::string_view set_unit = "set unit ";
-  constexpr std::string_view set_chrome = "set chrome ";
-  constexpr std::string_view set_sensor_log = "set sensor log ";
-  constexpr std::string_view set_partials = "set partials ";
-  constexpr std::string_view set_rotation = "set rotation ";
-  constexpr std::string_view display_kermit = "display kermit";
-  constexpr std::string_view display_ceiling_cat = "display ceiling cat";
-  constexpr std::string_view display_awesome = "display awesome";
-  constexpr std::string_view display_derposaurus = "display derposaurus";
-  constexpr std::string_view set_weak_row = "set weak row";
-
-  constexpr std::string_view dump_battery_flash = "dump battery flash";
-  constexpr std::string_view dump_battery_memory = "dump battery memory";
-
   // An optional record count after either dump command: how many of the most
   // recent to print. Absent means all of them.
   const auto trailing_count = [](std::string_view rest, std::size_t whole_thing) {
@@ -567,13 +549,14 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
                    vbat::flash_is_full() ? "full" : "room to grow",
                    unsigned(vbat::memory_size()), unsigned(vbat::memory_capacity()),
                    unsigned(vbat::memory_dropped()));
-  } else if (line.starts_with(dump_battery_flash)) {
+  } else if (line.starts_with("dump battery flash")) {
     dump_records(console, "flash", vbat::flash_size(),
-                 trailing_count(line.substr(dump_battery_flash.size()), vbat::flash_size()),
+                 trailing_count(line.substr(std::strlen("dump battery flash")), vbat::flash_size()),
                  [](std::size_t i) -> const vbat::Record& { return vbat::flash_at(i); });
-  } else if (line.starts_with(dump_battery_memory)) {
+  } else if (line.starts_with("dump battery memory")) {
     dump_records(console, "memory", vbat::memory_size(),
-                 trailing_count(line.substr(dump_battery_memory.size()), vbat::memory_size()),
+                 trailing_count(line.substr(std::strlen("dump battery memory")),
+                                vbat::memory_size()),
                  [](std::size_t i) -> const vbat::Record& { return vbat::memory_at(i); });
   } else if (line == "clear battery flash") {
     console.printf("erasing 4 MiB; this takes a while\n");
@@ -588,9 +571,9 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     console.printf(store.clear() ? "settings erased\n" : "unable to erase the settings\n");
   } else if (line == "show timezone") {
     print_timezone(console, clock, timezone);
-  } else if (line.starts_with(set_datetime)) {
+  } else if (line.starts_with("set datetime ")) {
     DS3231::Datetime when = {};
-    if (!parse_datetime(line.substr(set_datetime.size()), &when)) {
+    if (!parse_datetime(line.substr(std::strlen("set datetime ")), &when)) {
       console.printf("expected a datetime like 2026-07-29T02:12:37, "
                      "with a year from 1900 to 2099\n");
     } else if (!clock.setTime(when)) {
@@ -599,8 +582,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       console.printf("clock set\n");
       show_local_time(timezone, display, when);
     }
-  } else if (line.starts_with(set_timezone)) {
-    if (!timezone.setZone(line.substr(set_timezone.size()))) {
+  } else if (line.starts_with("set timezone ")) {
+    if (!timezone.setZone(line.substr(std::strlen("set timezone ")))) {
       console.printf("unrecognized time zone; expected an IANA name "
                      "like America/New_York\n");
     } else {
@@ -619,8 +602,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "display banner") {
     display.setCustomMessage(banner_message);
     display.notifyOfUpdate();
-  } else if (line.starts_with(display_kermit)) {
-    show_photo_clock(console, display, line.substr(display_kermit.size()), kermit,
+  } else if (line.starts_with("display kermit")) {
+    show_photo_clock(console, display, line.substr(std::strlen("display kermit")), kermit,
                      Anchor::bottom_left, right_column_clock_face);
   } else if (line == "show weak rows" || line == "show weak row") {
     bool any = false;
@@ -633,8 +616,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     if (!any) {
       console.printf("none\n");
     }
-  } else if (line.starts_with(set_weak_row)) {
-    const auto suffix = line.substr(set_weak_row.size());
+  } else if (line.starts_with("set weak row")) {
+    const auto suffix = line.substr(std::strlen("set weak row"));
     if (suffix.find("off") != std::string_view::npos) {
       for (WeakRow& weak : weak_rows) {
         weak = {};
@@ -668,14 +651,14 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "display calibration") {
     display.setCustomMessage(image_message(calibration, Anchor::top_left));
     display.notifyOfUpdate();
-  } else if (line.starts_with(display_awesome)) {
-    show_photo_clock(console, display, line.substr(display_awesome.size()), awesome,
+  } else if (line.starts_with("display awesome")) {
+    show_photo_clock(console, display, line.substr(std::strlen("display awesome")), awesome,
                      Anchor::top_left, right_column_clock_face);
-  } else if (line.starts_with(display_derposaurus)) {
-    show_photo_clock(console, display, line.substr(display_derposaurus.size()), derposaurus,
+  } else if (line.starts_with("display derposaurus")) {
+    show_photo_clock(console, display, line.substr(std::strlen("display derposaurus")), derposaurus,
                      Anchor::top_left, right_column_clock_face);
-  } else if (line.starts_with(display_ceiling_cat)) {
-    show_photo_clock(console, display, line.substr(display_ceiling_cat.size()), ceiling_cat,
+  } else if (line.starts_with("display ceiling cat")) {
+    show_photo_clock(console, display, line.substr(std::strlen("display ceiling cat")), ceiling_cat,
                      Anchor::top_left, ceiling_cat_clock_face);
   } else if (line == "display blank") {
     display.setCustomMessage(blank_message);
@@ -694,8 +677,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
                      themes + i == display.theme ? "(current)" : "         ", themes[i].name,
                      themes[i].numerals->name, themes[i].labels->name);
     }
-  } else if (line.starts_with(set_font)) {
-    const auto suffix = line.substr(set_font.size());
+  } else if (line.starts_with("set font ")) {
+    const auto suffix = line.substr(std::strlen("set font "));
     std::ispanstream stream(suffix);
     std::size_t i;
     stream >> i;
@@ -717,9 +700,9 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     console.printf("%s\n", emphasis_name(display.emphasis));
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
-  } else if (line.starts_with(set_emphasis)) {
+  } else if (line.starts_with("set emphasis ")) {
     char wanted[16];
-    const auto suffix = line.substr(set_emphasis.size());
+    const auto suffix = line.substr(std::strlen("set emphasis "));
     std::snprintf(wanted, sizeof wanted, "%.*s", int(suffix.size()), suffix.data());
     if (Emphasis parsed; parse_emphasis(wanted, &parsed)) {
       display.emphasis = parsed;
@@ -729,8 +712,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     } else {
       console.printf("expected co2, temperature, humidity or time\n");
     }
-  } else if (line.starts_with(set_unit)) {
-    const auto suffix = line.substr(set_unit.size());
+  } else if (line.starts_with("set unit ")) {
+    const auto suffix = line.substr(std::strlen("set unit "));
     if (suffix == "C" || suffix == "c") {
       display.temperature.unit = Display::Temperature::Unit::Celsius;
     } else if (suffix == "F" || suffix == "f") {
@@ -743,8 +726,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     save_settings(console, store, timezone, display);
   } else if (line == "show chrome") {
     console.printf("%s\n", chrome_grayscale() ? "grayscale" : "mono");
-  } else if (line.starts_with(set_chrome)) {
-    const auto suffix = line.substr(set_chrome.size());
+  } else if (line.starts_with("set chrome ")) {
+    const auto suffix = line.substr(std::strlen("set chrome "));
     if (suffix == "gray" || suffix == "grayscale") {
       set_chrome_grayscale(true);
     } else if (suffix == "mono") {
@@ -758,8 +741,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     display.notifyOfUpdate();
   } else if (line == "show partials") {
     console.printf("%d partial updates per full refresh\n", partials_per_full_setting());
-  } else if (line.starts_with(set_partials)) {
-    const auto suffix = line.substr(set_partials.size());
+  } else if (line.starts_with("set partials ")) {
+    const auto suffix = line.substr(std::strlen("set partials "));
     std::ispanstream stream(suffix);
     int n = 0;
     stream >> n;
@@ -771,8 +754,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     console.printf("%d partial updates per full refresh\n", partials_per_full_setting());
   } else if (line == "show sensor log") {
     console.printf("%s\n", sensor_log_enabled ? "on" : "off");
-  } else if (line.starts_with(set_sensor_log)) {
-    const auto suffix = line.substr(set_sensor_log.size());
+  } else if (line.starts_with("set sensor log ")) {
+    const auto suffix = line.substr(std::strlen("set sensor log "));
     if (suffix == "on") {
       sensor_log_enabled = true;
     } else if (suffix == "off") {
@@ -887,8 +870,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     }
   } else if (line == "show rotation") {
     console.printf("%d\n", display.upside_down ? 180 : 0);
-  } else if (line.starts_with(set_rotation)) {
-    const auto suffix = line.substr(set_rotation.size());
+  } else if (line.starts_with("set rotation ")) {
+    const auto suffix = line.substr(std::strlen("set rotation "));
     if (suffix == "0") {
       display.upside_down = false;
     } else if (suffix == "180") {
