@@ -1,4 +1,5 @@
 #include <banner.h>
+#include <battery.h>
 #include <image.h>
 #include <images.h>
 #include <photo_clock.h>
@@ -45,6 +46,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <spanstream>
 #include <string_view>
 
@@ -58,6 +60,14 @@
 // console while you are typing into it, and a box that came back from a reset
 // silently would be worse than a noisy one.
 bool sensor_log_enabled = true;
+
+battery::Monitor battery_monitor;
+
+// A battery level to pretend was detected at the next reading taken on battery,
+// for trying out the warning and the shutdown with a charged cell. It's set from
+// the console, which is there only on USB, and so takes effect upon unplugging.
+// Consumed when it does.
+std::optional<battery::Level> simulated_battery_level;
 
 // Set by the linker: the top of the heap's growth room. `sbrk(0)` is where it
 // has grown to, so the gap between them is what is left.
@@ -470,7 +480,8 @@ void print_help(picoline::Console& console) {
     "display default        resume showing the sensor and clock readout\n"
     "bootsel\n"
     "bootselect             reboot into BOOTSEL mode for flashing\n"
-    "show battery           how many battery samples are stored, and where\n"
+    "show battery           the battery's level, and how many samples are stored where\n"
+    "simulate battery <low|empty|off>  once unplugged, act as if the battery were so\n"
     "dump battery flash [n] print the last n records from flash, default all\n"
     "dump battery memory [n]  the same from the sliding window in memory\n"
     "clear battery flash    erase the whole battery statistics region, slowly\n"
@@ -544,11 +555,38 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   if (line == "help" || line == "?") {
     print_help(console);
   } else if (line == "show battery") {
+    const vbat::Record now = vbat::measure(0);
+    console.printf("battery: now %.3f V reported%s\n",
+                   double(battery::reported_volts(now.mean)),
+                   battery::plausible(now) ? "" : " (implausible)");
+    console.printf("battery: level %s, median %.3f V of %u/%u samples, %u rejected since boot\n",
+                   battery::level_name(battery_monitor.level()),
+                   double(battery_monitor.median_volts()), unsigned(battery_monitor.count()),
+                   unsigned(battery::Monitor::window), battery_monitor.rejected());
+    console.printf("battery: low below %.2f V, shutdown below %.2f V\n",
+                   double(battery::low_volts), double(battery::empty_volts));
+    console.printf("battery: simulation %s\n",
+                   simulated_battery_level ? battery::level_name(*simulated_battery_level)
+                                           : "off");
     console.printf("battery: %u records in flash of %u (%s), %u in memory of %u, %u dropped\n",
                    unsigned(vbat::flash_size()), unsigned(vbat::flash_capacity()),
                    vbat::flash_is_full() ? "full" : "room to grow",
                    unsigned(vbat::memory_size()), unsigned(vbat::memory_capacity()),
                    unsigned(vbat::memory_dropped()));
+  } else if (line.starts_with("simulate battery ")) {
+    const auto suffix = line.substr(std::strlen("simulate battery "));
+    if (suffix == "low") {
+      simulated_battery_level = battery::Level::low;
+    } else if (suffix == "empty") {
+      simulated_battery_level = battery::Level::empty;
+    } else if (suffix == "off") {
+      simulated_battery_level.reset();
+    } else {
+      console.printf("expected \"low\", \"empty\" or \"off\"\n");
+      return;
+    }
+    console.printf("%s\n", simulated_battery_level ? "takes effect once, when next on battery"
+                                                  : "off");
   } else if (line.starts_with("dump battery flash")) {
     dump_records(console, "flash", vbat::flash_size(),
                  trailing_count(line.substr(std::strlen("dump battery flash")), vbat::flash_size()),
@@ -955,6 +993,52 @@ void startAlarm(picoline::Console& console, DS3231& clock, PowerSource source) {
   }
 }
 
+// The battery is empty. Say so on the screen, turn off everything that can be
+// turned off, and return once there is external power, with everything back on.
+//
+// Nothing here puts the chip to sleep. The event loop does that by itself
+// whenever it's idle on battery, and with the alarm disabled the only thing
+// left to wake it is VBUS (and, until the banner is drawn, the panel).
+//
+// `wake` is the caller's mux. Its alarm source is not rearmed here, so even if
+// the alarm couldn't be disabled, it wakes us at most once.
+picoro::Coroutine<void> shut_down(async_context_t* ctx, picoline::Console& console,
+                                  const picoro::sensirion::SCD4x& scd41, DS3231& clock,
+                                  Display& display, picoro::AwaitMux& wake) {
+  console.printf("battery: empty; shutting down until there is external power\n");
+
+  // First, so that it's drawn however the rest goes.
+  display.setCustomMessage(banner_message);
+  display.notifyOfUpdate();
+
+  if (const int rc = co_await scd41.stop_periodic_measurement()) {
+    console.printf("scd41: cannot stop measurement: error %d\n", rc);
+  }
+  if (const int rc = co_await scd41.power_down()) {
+    console.printf("scd41: cannot power down: error %d\n", rc);
+  }
+
+  for (int attempt = 0; attempt < 3 && !clock.disableAlarms(); ++attempt) {
+    console.printf("ds3231: cannot disable the alarms\n");
+    co_await picoro::sleep_for(ctx, std::chrono::seconds(1));
+  }
+
+  while (currentPowerSource() != PowerSource::usb) {
+    co_await wake;
+  }
+
+  console.printf("battery: external power is back; resuming\n");
+  battery_monitor.reset();
+  display.low_battery = false;
+  display.clearCustomMessage();
+  display.notifyOfUpdate();
+
+  co_await scd41.wake_up();
+  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(20));
+  co_await startMeasuring(console, scd41, PowerSource::usb);
+  startAlarm(console, clock, PowerSource::usb);
+}
+
 }  // namespace
 
 picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console,
@@ -977,6 +1061,12 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
 
   // The SCD4x datasheet asks for 1000 ms after power-up before any command.
   co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1100));
+
+  // Nor does a reset power-cycle it, and it might have been powered down by
+  // `shut_down`, in which case it ignores everything but this. The datasheet
+  // allows it 30 ms, of which the driver waits 20. Harmless if it's awake.
+  co_await scd41.wake_up();
+  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(20));
 
   // A reflash doesn't power-cycle the SCD41, so it may still be measuring from
   // the previous run. While it is, it rejects everything but a handful of
@@ -1034,10 +1124,36 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
     // On the tick, on battery, and only then: a periodic timer of its own would
     // keep the event loop from ever being idle, and there is nothing to learn
     // about a discharge curve while the thing is plugged in.
-    if (time_is_good && currentPowerSource() == PowerSource::battery) {
-      if (!vbat::append(vbat::measure(unix_time(now)))) {
+    //
+    // Only the log needs the time, so a dead clock doesn't disable the warning
+    // and the shutdown.
+    if (currentPowerSource() == PowerSource::battery) {
+      const vbat::Record record = vbat::measure(time_is_good ? unix_time(now) : 0);
+      battery_monitor.add(record);
+      if (simulated_battery_level) {
+        battery_monitor.force(*simulated_battery_level);
+        simulated_battery_level.reset();
+      }
+
+      if (battery_monitor.level() == battery::Level::empty) {
+        co_await shut_down(ctx, console, scd41, clock, display, alarm_or_vbus_edge);
+        source = PowerSource::usb;
+        on_alarm.rearm();
+        continue;
+      }
+
+      if (time_is_good && !vbat::append(record)) {
         console.printf("battery: cannot write the statistics to flash\n");
       }
+    } else {
+      battery_monitor.reset();
+    }
+
+    if (const bool low = battery_monitor.level() == battery::Level::low;
+        low != display.low_battery) {
+      console.printf("battery: %s\n", low ? "low" : "no longer low");
+      display.low_battery = low;
+      display.notifyOfUpdate();
     }
 
     bool updated = false;
@@ -1145,10 +1261,8 @@ picoro::Coroutine<void> monitor_power(async_context_t* ctx, picoline::Console& c
       gpio_put(red_led_pin, 0);
     }
 
-    // 12-bit conversion, assume max value == ADC_VREF == 3.3 V, and the sense
-    // pin sits on a 1:1 divider.
     const vbat::Record sample = vbat::measure(0);
-    const float volts = sample.mean * (3.3f / (1 << 12)) * 2;
+    const float volts = battery::reported_volts(sample.mean);
     if (sensor_log_enabled) {
       console.printf("battery: %.3f V (mean code %.2f, sd %.2f, min %hu, max %hu)\n",
                      double(volts), double(sample.mean), double(sample.stddev), sample.min,
