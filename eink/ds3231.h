@@ -43,6 +43,10 @@ public:
   // I2C on every wake anyway.
   bool setAlarmSecond(int second);
 
+  // Stop either alarm from asserting INT/SQW, and release it. The clock keeps
+  // time.
+  bool disableAlarms();
+
   // Release INT/SQW so that it can assert again.
   bool clearAlarmFlags();
 

@@ -150,6 +150,15 @@ bool DS3231::setAlarmSecond(int second) {
   return writeRegisters(alarm1_seconds_register, &value, 1);
 }
 
+bool DS3231::disableAlarms() {
+  const std::uint8_t control = control_intcn;
+  if (!writeRegisters(control_register, &control, 1)) {
+    return false;
+  }
+
+  return clearAlarmFlags();
+}
+
 bool DS3231::clearAlarmFlags() {
   return updateRegister(status_register, status_a1f | status_a2f, 0);
 }
