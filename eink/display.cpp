@@ -82,6 +82,7 @@ Display::Display() {
     theme = nullptr;
     emphasis = Emphasis::Co2;
     upside_down = false;
+    low_battery = false;
     custom_message_id = 0;
     full_refresh_id = 0;
     dirty = false;
@@ -201,6 +202,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
   const Theme* theme = nullptr;
   Emphasis emphasis = Emphasis::Co2;
   Display::Date date = {};
+  bool low_battery = false;
   SensorReading shown = {};
 
   // Where the fields go, for this theme and this emphasis. Recomputed only
@@ -361,6 +363,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     const bool date_changed = emphasis == Emphasis::Time &&
                               (date.month != latest.date.month || date.day != latest.date.day ||
                                date.day_of_week != latest.date.day_of_week);
+    const bool low_battery_changed = low_battery != display.low_battery;
     const bool emphasis_changed = emphasis != display.emphasis;
     const bool chrome_mode_changed = chrome_grayscale_shown != chrome_is_grayscale;
 
@@ -368,7 +371,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     // leaves a little of the old image behind every time, and only a full
     // refresh clears it.
     const bool chrome_stale = theme_changed || emphasis_changed || date_changed ||
-                              chrome_mode_changed || full_redraw_pending ||
+                              low_battery_changed || chrome_mode_changed || full_redraw_pending ||
                               partials_since_full >= partials_per_full;
 
     if (!data_changed && !chrome_stale) {
@@ -378,6 +381,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     shown = latest;
     emphasis = display.emphasis;
     date = latest.date;
+    low_battery = display.low_battery;
 
     if (chrome_stale) {
       chrome_grayscale_shown = chrome_is_grayscale;
@@ -387,7 +391,8 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       // uses whichever init code and update value the mode last installed, so
       // switching back to mono before the refresh would put the grayscale
       // chrome on the glass through the mono waveform.
-      draw_chrome(eink, labels, *theme, emphasis, date, chrome_grayscale_shown);
+      draw_chrome(eink, labels, *theme, emphasis, date, chrome_grayscale_shown,
+                  low_battery);
 
       // The fields go down on top of it, still in that mode but in black and
       // white only. That costs nothing: EPD_WHITE is 0b00 and EPD_BLACK is

@@ -7,10 +7,11 @@
 //
 // The screen is drawn in two layers, because only some of it changes:
 //
-//   CHROME  the icon, the header label or date, the two rules and the footer's
-//           separators. Four-level grayscale, laid down with a full refresh,
-//           redrawn only when it actually changes -- theme, emphasis, date,
-//           rotation, or the periodic flush.
+//   CHROME  the icon, the header label or date, the two rules, the footer's
+//           separators, and the low battery warning if there is one.
+//           Four-level grayscale, laid down with a full refresh, redrawn only
+//           when it actually changes -- theme, emphasis, date, rotation, the
+//           warning, or the periodic flush.
 //
 //   FIELDS  the hero value with its unit, and the three footer values. Strictly
 //           black and white, redrawn every time the data changes and committed
@@ -113,7 +114,7 @@ double readout_header_size(SFT_Font* labels, const Theme& theme, Emphasis emphas
 // nothing, and it will transition wrongly. Paper is the one level both ink
 // modes encode identically.
 void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
-                 const Display::Date& date, bool grayscale);
+                 const Display::Date& date, bool grayscale, bool low_battery = false);
 
 // The layer that changes. Clears each rectangle in `fit` to paper and redraws
 // it. The caller must have put the panel into its mono ink mode.

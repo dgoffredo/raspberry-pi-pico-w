@@ -89,6 +89,15 @@ constexpr int kFooterHeight = 32;
 constexpr int kFooterPitch = 128;
 constexpr int kFooterCellWidth = 112;
 
+// The low battery warning, centered in that bottom margin: clear of the weak
+// line above it and of the panel's edge below.
+constexpr int kWarningMiddleY = 283;
+constexpr int kWarningCap = 15;
+constexpr int kWarningGap = 8;
+constexpr int kBatteryWidth = 28;
+constexpr int kBatteryHeight = 15;
+constexpr int kBatteryNub = 3;
+
 // Between the hero's field and its unit, and between the unit slot's own two
 // candidates. The unit is placed off the FIELD, never off the value's ink:
 // anchoring "ppm" to the ink of 415 is what walks it left at four digits.
@@ -603,6 +612,36 @@ void clock_icon(adafruit::GFX& eink, int x, int y, int size, const Display::Time
   eink.fillCircle(cx, cy, 3, color);
 }
 
+// A nearly empty battery beside the words, the pair of them centered.
+//
+// Black and white only: at this size a one-bit icon is crisper, and the text
+// takes whichever palette it is given.
+template <std::size_t Levels>
+void draw_low_battery(adafruit::GFX& eink, SFT_Font* labels, const Theme& theme,
+                      const unsigned (&palette)[Levels]) {
+  const char* const text = "LOW BATTERY";
+  const dithered_text::Layout layout = layout_for(theme, true);
+  const double size = size_for_cap(labels, kWarningCap, layout);
+  const Ink ink = measure(labels, text, size, layout);
+  const Ink cap = measure(labels, "H", size, layout);
+  if (ink.empty() || cap.empty()) {
+    return;
+  }
+
+  const int icon = kBatteryWidth + kBatteryNub;
+  const int left = (kPanelWidth - (icon + kWarningGap + ink.width())) / 2;
+  const int top = kWarningMiddleY - kBatteryHeight / 2;
+
+  eink.drawRect(left, top, kBatteryWidth, kBatteryHeight, adafruit::EPD_BLACK);
+  eink.drawRect(left + 1, top + 1, kBatteryWidth - 2, kBatteryHeight - 2, adafruit::EPD_BLACK);
+  eink.fillRect(left + kBatteryWidth, top + 4, kBatteryNub, kBatteryHeight - 8,
+                adafruit::EPD_BLACK);
+  eink.fillRect(left + 4, top + 4, 4, kBatteryHeight - 8, adafruit::EPD_BLACK);
+
+  draw_at(eink, labels, text, size, palette, left + icon + kWarningGap - ink.left,
+          kWarningMiddleY - (cap.top + cap.bottom) / 2, layout);
+}
+
 }  // namespace
 
 SensorReading sensor_reading_of(const Display& display) {
@@ -748,7 +787,7 @@ double readout_header_size(SFT_Font* labels, const Theme& theme, Emphasis emphas
 }
 
 void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
-                 const Display::Date& date, bool grayscale) {
+                 const Display::Date& date, bool grayscale, bool low_battery) {
   // Before any drawing: `drawPixel` encodes the color into the RAM banks as it
   // goes, so the mode has to be right first.
   eink.setInkMode(grayscale ? adafruit::THINKINK_GRAYSCALE4 : adafruit::THINKINK_MONO);
@@ -793,6 +832,14 @@ void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emph
   for (int column = 1; column < 3; ++column) {
     eink.drawFastVLine(kMarginX + column * kFooterPitch - 8, kFooterY + 4, kFooterHeight - 8,
                        adafruit::EPD_DARK);
+  }
+
+  if (low_battery) {
+    if (grayscale) {
+      draw_low_battery(eink, labels, theme, chrome_dark);
+    } else {
+      draw_low_battery(eink, labels, theme, chrome_ink);
+    }
   }
 
   // The field rectangles are left exactly as `fillScreen` laid them down --

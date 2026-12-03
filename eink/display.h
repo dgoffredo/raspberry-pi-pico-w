@@ -76,6 +76,9 @@ public:
     // rotation puts it the right way up (see `kUprightRotation`), applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
     bool upside_down;
+    // Whether the readout says that the battery is low. Chrome, so a change
+    // costs a full refresh. Custom messages don't show it.
+    bool low_battery;
     // A rectangle in panel coordinates.
     struct Rect {
         int x, y, width, height;
