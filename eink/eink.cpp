@@ -294,7 +294,6 @@ picoro::Coroutine<void> bootsel_watchdog(async_context_t* ctx, picoline::Console
   co_await reboot_to_bootsel(ctx, console, "display never went idle");
 }
 
-/* TODO
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
                                             SettingsStore& store, Timezone& timezone,
                                             Display& display) {
@@ -310,9 +309,7 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Cons
     commit_font(ctx, console, store, timezone, display, display.customMessageID()).detach();
   }
 }
-end TODO */
 
-/* TODO
 // The button that used to toggle C and F now cycles which measurement the
 // readout is about. The unit moved to the console ("set unit C"), because
 // `Button` reports one press per release and has no notion of a long one.
@@ -335,7 +332,6 @@ picoro::Coroutine<void> monitor_emphasis_button(async_context_t* ctx, picoline::
     commit_font(ctx, console, store, timezone, display, display.customMessageID()).detach();
   }
 }
-end TODO */
 
 namespace {
 
@@ -1386,8 +1382,8 @@ int main() {
     }
     , display_server(console, eink, display)
     , monitor_sensors_and_clock(ctx, console, realtime_clock, timezone, display)
-    // , monitor_emphasis_button(ctx, console, store, timezone, display)
+    , monitor_emphasis_button(ctx, console, store, timezone, display)
     , monitor_power(ctx, console)
-    // , monitor_font_button(ctx, console, store, timezone, display)
+    , monitor_font_button(ctx, console, store, timezone, display)
     );
 }
