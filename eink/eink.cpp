@@ -947,6 +947,14 @@ picoro::Coroutine<bool> startMeasuring(picoline::Console& console,
   co_return true;
 }
 
+void startAlarm(picoline::Console& console, DS3231& clock, PowerSource source) {
+  DS3231::Datetime now;
+  const int second = clock.readTime(&now) ? now.second : 0;
+  if (!clock.configureSecondsAlarm(nextAlarmSecond(second, alarmPeriodSeconds(source)))) {
+    console.printf("ds3231: cannot configure the alarm\n");
+  }
+}
+
 }  // namespace
 
 picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline::Console& console,
@@ -990,13 +998,7 @@ picoro::Coroutine<void> monitor_sensors_and_clock(async_context_t* ctx, picoline
 
   // Arm the alarm before subscribing to the pin, so that a stale alarm flag
   // isn't holding INT/SQW low when the edge interrupt is armed.
-  {
-    DS3231::Datetime now;
-    const int second = clock.readTime(&now) ? now.second : 0;
-    if (!clock.configureSecondsAlarm(nextAlarmSecond(second, alarmPeriodSeconds(source)))) {
-      console.printf("ds3231: cannot configure the alarm\n");
-    }
-  }
+  startAlarm(console, clock, source);
 
   gpio_set_function(peripherals.ds3231_alarm_gpio, GPIO_FUNC_SIO);
   gpio_set_dir(peripherals.ds3231_alarm_gpio, GPIO_IN);
