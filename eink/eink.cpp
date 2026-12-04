@@ -297,7 +297,8 @@ picoro::Coroutine<void> bootsel_watchdog(async_context_t* ctx, picoline::Console
 picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Console& console,
                                             SettingsStore& store, Timezone& timezone,
                                             Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = peripherals.font_button_gpio});
+  Button button(
+      {.ctx = ctx, .gpio_pin = peripherals.font_button_gpio, .battery = battery_monitor});
   for (;;) {
     co_await button;
     display.theme = themes + (theme_index(display) + 1) % kThemeCount;
@@ -321,7 +322,8 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Cons
 picoro::Coroutine<void> monitor_emphasis_button(async_context_t* ctx, picoline::Console& console,
                                                 SettingsStore& store, Timezone& timezone,
                                                 Display& display) {
-  Button button({.ctx = ctx, .gpio_pin = peripherals.temperature_unit_button_gpio});
+  Button button(
+      {.ctx = ctx, .gpio_pin = peripherals.temperature_unit_button_gpio, .battery = battery_monitor});
   for (;;) {
     co_await button;
     display.emphasis = Emphasis((int(display.emphasis) + 1) % int(kEmphasisCount));
