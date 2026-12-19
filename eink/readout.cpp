@@ -236,6 +236,31 @@ int colon_middle(SFT_Font* numerals, const char* text, double size,
   return boxes.size() > 2 ? boxes[2].x + boxes[2].width / 2 : 0;
 }
 
+// How far to move the hour toward the colon. With every digit in a slot of the
+// same width, a '1' would otherwise stand apart from it. Leave it a little
+// farther away than any other digit, because its side is straight and so looks
+// closer than it is. The colon and the minute stay where they are, so this costs
+// a partial update nothing until the hour changes.
+int hour_shift(SFT_Font* numerals, char last_digit, double size, dithered_text::Layout layout) {
+  layout.measureOnly = true;
+  const auto gap = [&](char digit) {
+    const char text[] = {digit, ':', '\0'};
+    const dithered_text::TextLine lines[] = {{text, size}};
+    const auto stats =
+        dithered_text::render(numerals, 0, 0, lines, mono, [](int, int, unsigned) {}, layout);
+    const auto& boxes = stats[0].boundingBoxes;
+    return boxes.size() == 2 ? boxes[1].x - (boxes[0].x + boxes[0].width) : 0;
+  };
+  int usual = 0;
+  for (char digit = '0'; digit <= '9'; ++digit) {
+    if (digit != '1') {
+      usual = std::max(usual, gap(digit));
+    }
+  }
+  const int extra = int(std::lround(0.02 * size));
+  return std::max(0, gap(last_digit) - usual - extra);
+}
+
 // The width set aside for the unit, not counting the gap before it.
 int unit_width(SFT_Font* labels, Emphasis what, Display::Time::Format time_format, double size,
                const Theme& theme) {
@@ -563,7 +588,20 @@ void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, cons
           measure(numerals, field.value, slot.size, number_layout).right;
     }
     const int top = slot.middle - widest.height() / 2;
-    draw_at(eink, numerals, field.value, slot.size, mono, x, top - widest.top, number_layout);
+    const char* const colon =
+        slot.what == Emphasis::Time ? std::strchr(field.value, ':') : nullptr;
+    if (colon != nullptr && theme.tabularDigits) {
+      char hour[sizeof field.value];
+      std::snprintf(hour, sizeof hour, "%.*s", int(colon - field.value), field.value);
+      char rest[sizeof field.value];
+      std::snprintf(rest, sizeof rest, "%s%s%s", dithered_text::kBlankDigitUTF8,
+                    dithered_text::kBlankDigitUTF8, colon);
+      const int shift = hour_shift(numerals, colon[-1], slot.size, number_layout);
+      draw_at(eink, numerals, hour, slot.size, mono, x + shift, top - widest.top, number_layout);
+      draw_at(eink, numerals, rest, slot.size, mono, x, top - widest.top, number_layout);
+    } else {
+      draw_at(eink, numerals, field.value, slot.size, mono, x, top - widest.top, number_layout);
+    }
 
     if (field.unit[0] != '\0') {
       const Ink unit = measure(labels, field.unit, slot.unitSize, label_layout);
