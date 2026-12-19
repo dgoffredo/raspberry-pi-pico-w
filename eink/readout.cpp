@@ -68,6 +68,7 @@ dithered_text::Layout layout_for(const Theme& theme, bool tabular = true) {
   return {.marginX = 0,
           .offsetY = 0,
           .extraLeading = 0,
+          .letterSpacing = 0,
           .dither = false,
           .roundUpThreshold = theme.threshold,
           .tabularDigits = tabular,
@@ -101,22 +102,6 @@ void draw_at(adafruit::GFX& eink, SFT_Font* font, const char* text, double size,
   dithered_text::render(font, eink.width(), eink.height(), lines, palette,
                         [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
                         layout);
-}
-
-double advance_of(SFT_Font* font, SFT_UChar codepoint, double size) {
-  SFT sft{};
-  sft.font = font;
-  sft.xScale = size;
-  sft.yScale = size;
-  sft.flags = SFT_DOWNWARD_Y;
-
-  SFT_Glyph glyph;
-  SFT_GMetrics metrics{};
-  if (sft_lookup(&sft, codepoint, &glyph) < 0 || glyph == 0 ||
-      sft_gmetrics(&sft, glyph, &metrics) < 0) {
-    return 0;
-  }
-  return metrics.advanceWidth;
 }
 
 // The em size whose capitals are `cap` pixels tall. Measured, because not every
@@ -423,30 +408,6 @@ void label_text(Emphasis emphasis, const Display::Date& date, char* out, std::si
   }
 }
 
-double tracked_width(SFT_Font* font, const char* text, double size, double tracking) {
-  double total = 0;
-  while (*text != '\0') {
-    total += advance_of(font, dithered_text::detail::nextCodepoint(text), size) + size * tracking;
-  }
-  return total;
-}
-
-// Letterspaced, which `dithered_text::render` cannot do, so one character at a
-// time. They share an origin, and so a baseline.
-template <std::size_t Levels>
-void draw_tracked(adafruit::GFX& eink, SFT_Font* font, const char* text, double size,
-                  const unsigned (&palette)[Levels], double tracking, int x, int origin_y, const dithered_text::Layout& layout) {
-  double pen = x;
-  while (*text != '\0') {
-    const char* const start = text;
-    const SFT_UChar cp = dithered_text::detail::nextCodepoint(text);
-    char one[5] = {};
-    std::memcpy(one, start, std::min(std::size_t(text - start), sizeof one - 1));
-    draw_at(eink, font, one, size, palette, int(std::lround(pen)), origin_y, layout);
-    pen += advance_of(font, cp, size) + size * tracking;
-  }
-}
-
 }  // namespace
 
 SensorReading sensor_reading_of(const Display& display) {
@@ -487,16 +448,23 @@ void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme,
 
   char label[32];
   label_text(emphasis, date, label, sizeof label);
-  const dithered_text::Layout layout = layout_for(theme);
+  // Unlike the values, this may use the digits' own widths.
+  dithered_text::Layout layout = layout_for(theme, false);
+  layout.letterSpacing = theme.tracking;
   double size = size_for_cap(labels, kLabelCap, layout);
   // The long ones are the likes of "WEDNESDAY, SEP 30".
-  size *= std::min(1.0, label_box.width / tracked_width(labels, label, size, theme.tracking));
+  Ink ink = measure(labels, label, size, layout);
+  while (ink.width() > label_box.width) {
+    size *= 0.995 * label_box.width / ink.width();
+    ink = measure(labels, label, size, layout);
+  }
   const Ink cap = measure(labels, "H", size, layout);
+  const int x = label_box.x - ink.left;
   const int y = label_box.y + label_box.height / 2 - (cap.top + cap.bottom) / 2;
   if (eink.getMode() == adafruit::THINKINK_MONO) {
-    draw_tracked(eink, labels, label, size, mono, theme.tracking, label_box.x, y, layout);
+    draw_at(eink, labels, label, size, mono, x, y, layout);
   } else {
-    draw_tracked(eink, labels, label, size, gray, theme.tracking, label_box.x, y, layout);
+    draw_at(eink, labels, label, size, gray, x, y, layout);
   }
 }
 
@@ -560,6 +528,7 @@ void draw_lines(adafruit::GFX& eink, SFT_Font* font, const FontInfo& font_info,
       .marginX = font_info.marginX,
       .offsetY = font_info.offsetY,
       .extraLeading = font_info.extraLeading,
+      .letterSpacing = 0,
       .dither = false,
       .roundUpThreshold = font_info.roundUpThreshold,
       .tabularDigits = true,

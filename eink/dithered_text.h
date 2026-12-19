@@ -110,6 +110,9 @@ struct Layout {
     double extraLeading = 0.0;   // extra spacing between baselines, as a
                                  // fraction of each line's em size (0 = the
                                  // font's natural line height)
+    double letterSpacing = 0.0;  // extra space between characters, as a
+                                 // fraction of each line's em size; none goes
+                                 // before a comma
 
     // Tone mapping of libschrift's coverage onto the palette's levels:
     //   dither = true  -> ordered (Bayer) dithering between adjacent levels.
@@ -338,6 +341,10 @@ auto render(SFT_Font* font,
                 penX += digitAdvance;
                 prevIsDigitSlot = curIsDigitSlot;
                 continue;
+            }
+
+            if (prev && cp != U',') {
+                penX += line.size * layout.letterSpacing;
             }
 
             // sft_lookup returns .notdef (gid 0), not an error, for a missing

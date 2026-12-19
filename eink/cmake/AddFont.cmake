@@ -22,6 +22,15 @@
 
 find_program(FONTTOOLS_EXE fonttools REQUIRED)
 
+# gpos2kern.py imports fonttools, so it needs the Python that has it.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -c "import fontTools"
+        ERROR_QUIET RESULT_VARIABLE _rc)
+if(NOT _rc EQUAL 0)
+  message(FATAL_ERROR "add_font: ${Python3_EXECUTABLE} cannot import fontTools")
+endif()
+
 # Directory of this module, captured at include() time so the function can find
 # bin2c.cmake regardless of which directory calls add_font().
 set(_ADD_FONT_DIR "${CMAKE_CURRENT_LIST_DIR}")
@@ -68,6 +77,8 @@ function(add_font name)
   # has no variable-font support). Subset BEFORE instancing to shrink GPOS first
   # and dodge a fontTools OTLOffsetOverflow crash. Build via temp files, moving
   # into place only on success, so a crash never leaves a corrupt .ttf.
+  #
+  # In between, gpos2kern.py puts the kerning where libschrift looks for it.
   if(_fvar_pos GREATER_EQUAL 0)
     # NOTE: assumes the variable font's only axes are wght+wdth (true for
     # Ubuntu). A font with an extra unpinned axis would instance to a still-
@@ -78,10 +89,13 @@ function(add_font name)
             COMMAND "${FONTTOOLS_EXE}" subset "${FONT_SOURCE}" "--text=${FONT_GLYPHS}"
                     "--output-file=${ttf}.var.tmp"
             COMMAND "${FONTTOOLS_EXE}" varLib.instancer "${ttf}.var.tmp"
-                    "wght=${FONT_WEIGHT}" "wdth=100" -o "${ttf}.tmp"
+                    "wght=${FONT_WEIGHT}" "wdth=100" -o "${ttf}.gpos.tmp"
+            COMMAND "${Python3_EXECUTABLE}" "${_ADD_FONT_DIR}/gpos2kern.py"
+                    "${ttf}.gpos.tmp" "${ttf}.tmp"
             COMMAND "${CMAKE_COMMAND}" -E rename "${ttf}.tmp" "${ttf}"
-            COMMAND "${CMAKE_COMMAND}" -E rm -f "${ttf}.var.tmp"
+            COMMAND "${CMAKE_COMMAND}" -E rm -f "${ttf}.var.tmp" "${ttf}.gpos.tmp"
             DEPENDS "${FONT_SOURCE}" "${_ADD_FONT_DIR}/AddFont.cmake"
+                    "${_ADD_FONT_DIR}/gpos2kern.py"
             COMMENT "Font ${name}: subset + instance (variable) -> ${FONT_OUTPUT}.ttf"
             VERBATIM)
   else()
@@ -90,9 +104,13 @@ function(add_font name)
     add_custom_command(
             OUTPUT "${ttf}"
             COMMAND "${FONTTOOLS_EXE}" subset "${FONT_SOURCE}" "--text=${FONT_GLYPHS}"
-                    "--output-file=${ttf}.tmp"
+                    "--output-file=${ttf}.gpos.tmp"
+            COMMAND "${Python3_EXECUTABLE}" "${_ADD_FONT_DIR}/gpos2kern.py"
+                    "${ttf}.gpos.tmp" "${ttf}.tmp"
             COMMAND "${CMAKE_COMMAND}" -E rename "${ttf}.tmp" "${ttf}"
+            COMMAND "${CMAKE_COMMAND}" -E rm -f "${ttf}.gpos.tmp"
             DEPENDS "${FONT_SOURCE}" "${_ADD_FONT_DIR}/AddFont.cmake"
+                    "${_ADD_FONT_DIR}/gpos2kern.py"
             COMMENT "Font ${name}: subset (static) -> ${FONT_OUTPUT}.ttf"
             VERBATIM)
   endif()
