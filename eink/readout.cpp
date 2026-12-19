@@ -224,6 +224,18 @@ Ink field_ink(SFT_Font* numerals, Emphasis what, double size, const Theme& theme
   return ink;
 }
 
+// The middle of the colon in a 24-hour time, relative to the layout origin.
+int colon_middle(SFT_Font* numerals, const char* text, double size,
+                 dithered_text::Layout layout) {
+  layout.measureOnly = true;
+  const dithered_text::TextLine lines[] = {{text, size}};
+  const auto stats =
+      dithered_text::render(numerals, 0, 0, lines, mono, [](int, int, unsigned) {}, layout);
+  // After the two digits of the hour, which has a leading zero if need be.
+  const auto& boxes = stats[0].boundingBoxes;
+  return boxes.size() > 2 ? boxes[2].x + boxes[2].width / 2 : 0;
+}
+
 // The width set aside for the unit, not counting the gap before it.
 int unit_width(SFT_Font* labels, Emphasis what, Display::Time::Format time_format, double size,
                const Theme& theme) {
@@ -275,6 +287,31 @@ ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emp
               .y = slot.middle - ink.height() / 2,
               .width = ink.width() + extra,
               .height = ink.height()};
+
+  // With no unit at its right, a time looks better in the center. Go by the
+  // colon, so that in a face with unequal digits, a new minute leaves the hour
+  // where it is.
+  if (what == Emphasis::Time && time_format == Display::Time::Format::TwentyFourHour) {
+    const dithered_text::Layout layout = layout_for(theme, theme.tabularDigits);
+    int before = 0;  // the most ink there could be to either side of the colon
+    int after = 0;
+    for (char digit = '0'; digit <= '9'; ++digit) {
+      const char text[] = {digit, digit, ':', digit, digit, '\0'};
+      const int colon = colon_middle(numerals, text, slot.size, layout);
+      const Ink one = measure(numerals, text, slot.size, layout);
+      before = std::max(before, colon - one.left);
+      after = std::max(after, one.right - colon);
+    }
+    if (!theme.tabularDigits) {
+      before += kProportionalPad;
+      after += kProportionalPad;
+    }
+    const int right = hero_box.x + hero_box.width;
+    slot.colon = std::max(std::min(hero_box.x + hero_box.width / 2, right - after),
+                          hero_box.x + before);
+    slot.left = slot.box.x = slot.colon - before;
+    slot.box.width = before + after;
+  }
   return slot;
 }
 
@@ -521,10 +558,15 @@ void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, cons
 
     // Digits of unequal width leave the value narrower than its field. Give it
     // the right side, next to its unit.
-    const int x = theme.tabularDigits
-                      ? slot.left - widest.left
-                      : slot.left + widest.width() - kProportionalPad -
-                            measure(numerals, field.value, slot.size, number_layout).right;
+    int x;
+    if (slot.colon > 0) {
+      x = slot.colon - colon_middle(numerals, field.value, slot.size, number_layout);
+    } else if (theme.tabularDigits) {
+      x = slot.left - widest.left;
+    } else {
+      x = slot.left + widest.width() - kProportionalPad -
+          measure(numerals, field.value, slot.size, number_layout).right;
+    }
     const int top = slot.middle - widest.height() / 2;
     draw_at(eink, numerals, field.value, slot.size, mono, x, top - widest.top, number_layout);
 

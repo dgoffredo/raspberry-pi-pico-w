@@ -45,6 +45,9 @@ struct ValueSlot {
   int left;      // the left edge of the value's ink, at its widest
   int middle;    // the vertical middle of the value's ink, at its tallest
   int unitLeft;
+  // Where to keep the middle of the colon in a 24-hour time that is the large
+  // value. Zero for any other, which goes by `left`.
+  int colon;
 };
 
 struct ReadoutFit {
