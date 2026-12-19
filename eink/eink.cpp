@@ -6,6 +6,7 @@
 #include <hybrid_test.h>
 #include <peripherals.h>
 #include <picoline.h>
+#include <readout.h>
 #include <settings.h>
 #include <timezone.h>
 
@@ -275,6 +276,9 @@ void print_help(picoline::Console& console) {
     "set unit <C|F>         same as pressing the temperature unit button\n"
     "show clock\n"
     "set clock <12|24>      12-hour or 24-hour time\n"
+    "show hero inset\n"
+    "set hero inset <n>     shrink the big value by n pixels at the top and at the bottom,\n"
+    "                       0 to 20; a trial, and so not saved\n"
     "show sensor log\n"
     "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
@@ -346,6 +350,7 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_emphasis = "set emphasis ";
   constexpr std::string_view set_partials = "set partials ";
   constexpr std::string_view set_settle = "set partial settle ";
+  constexpr std::string_view set_hero = "set hero inset ";
   constexpr std::string_view set_gray_flashes = "set gray flashes ";
   using Panel = adafruit::ThinkInk_266_Grayscale4_MFGN;
   constexpr std::string_view test_hybrid = "test hybrid ";
@@ -473,6 +478,18 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
                                                : Display::Time::Format::TwelveHour;
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
+  } else if (line == "show hero inset") {
+    console.printf("%d\n", hero_inset());
+  } else if (line.starts_with(set_hero)) {
+    std::ispanstream stream(line.substr(set_hero.size()));
+    int pixels;
+    if (!(stream >> pixels) || pixels < 0 || pixels > 20) {
+      console.printf("expected a number of pixels from 0 to 20\n");
+      return;
+    }
+    set_hero_inset(pixels);
+    display.requestFullRefresh();
+    display.notifyOfUpdate();
   } else if (line == "show partials") {
     console.printf("%d\n", partials_per_full());
   } else if (line.starts_with(set_partials)) {

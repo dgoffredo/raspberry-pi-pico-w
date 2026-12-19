@@ -26,7 +26,8 @@ constexpr int kContentWidth = 296 - 2 * kMargin;
 constexpr Display::Rect mark_box{.x = kMargin, .y = 4, .width = 34, .height = 34};
 constexpr Display::Rect label_box{.x = 52, .y = 4, .width = 234, .height = 34};
 constexpr int kHeaderRuleY = 42;
-constexpr Display::Rect hero_box{.x = kMargin, .y = 46, .width = kContentWidth, .height = 70};
+// This one shrinks by `inset`.
+constexpr Display::Rect hero_area{.x = kMargin, .y = 46, .width = kContentWidth, .height = 70};
 constexpr int kFooterRuleY = 120;
 constexpr Display::Rect footer_box{.x = kMargin, .y = 124, .width = kContentWidth, .height = 24};
 
@@ -45,6 +46,8 @@ constexpr double kFooterUnitScale = 0.62;
 constexpr double kFooterMeridiemScale = 0.72;
 // The same, but for the large value, and relative to `Theme::unitCap`.
 constexpr double kMeridiemScale = 1.2;
+
+int inset = 0;
 
 // Slack on the fields of a face whose digits differ in width, where measuring
 // each digit repeated is only a close bound.
@@ -239,6 +242,10 @@ int unit_width(SFT_Font* labels, Emphasis what, Display::Time::Format time_forma
 
 ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis what,
                    Display::Time::Format time_format) {
+  Display::Rect hero_box = hero_area;
+  hero_box.y += inset;
+  hero_box.height -= 2 * inset;
+
   ValueSlot slot{};
   slot.what = what;
   slot.unitSize = size_for_cap(labels, theme.unitCap, layout_for(theme));
@@ -452,6 +459,9 @@ ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
   fit_footer(numerals, labels, theme, emphasis, time_format, fit.slots + 1);
   return fit;
 }
+
+void set_hero_inset(int pixels) { inset = pixels; }
+int hero_inset() { return inset; }
 
 void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme,
                  Emphasis emphasis, const Display::Date& date) {
