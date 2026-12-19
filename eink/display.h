@@ -126,10 +126,11 @@ private:
     bool panel_busy;
 };
 
-// Whether partial updates nudge the pixels that are not changing. See
-// `SSD1680::nudge_held_pixels`.
-void set_partial_nudge(bool nudge);
-bool partial_nudge();
+// How hard each partial update touches up the black and white pixels. See
+// `SSD1680::settle_frames`. Tunable because the right value is a judgement to
+// be made by looking at the glass.
+void set_partial_settle(std::uint8_t frames);
+std::uint8_t partial_settle();
 
 picoro::Coroutine<void> display_server(
     picoline::Console& console,

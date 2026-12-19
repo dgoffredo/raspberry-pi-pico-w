@@ -18,7 +18,7 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 constexpr int kPartialsPerFull = 20;
 
-bool nudge_held_pixels = true;
+std::uint8_t settle_frames = 1;
 
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
@@ -191,8 +191,8 @@ Display::PanelGuard::~PanelGuard() {
     display.panel_idle_broadcaster.publish(Void{});
 }
 
-void set_partial_nudge(bool nudge) { nudge_held_pixels = nudge; }
-bool partial_nudge() { return nudge_held_pixels; }
+void set_partial_settle(std::uint8_t frames) { settle_frames = frames; }
+std::uint8_t partial_settle() { return settle_frames; }
 
 picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
   const FontInfo* font_info = nullptr;
@@ -223,7 +223,7 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       full_redraw_pending = true;
     }
 
-    eink.nudge_held_pixels = nudge_held_pixels;
+    eink.settle_frames = settle_frames;
 
     const FontInfo* const wanted = display.font ? display.font : fonts;
     bool font_changed = false;

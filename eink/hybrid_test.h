@@ -21,7 +21,9 @@
 //     that differs top from bottom means that the two ink modes address the
 //     panel's RAM 8 pixels apart.
 //   - The tone bars. They are never redrawn, so any change in them by the end
-//     is drift; compare "set partial nudge on" with "off".
+//     is drift.
+//
+// "set partial settle" trades the digits' crispness against wear and time.
 //
 // Stops early if something else takes over the screen, such as
 // "display default".

@@ -2,6 +2,8 @@
 
 #include <adafruit/drivers/SSD1680.h>
 
+#include <cstring>
+
 namespace adafruit {
 
 // clang-format off
@@ -158,6 +160,10 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
   // mono encoding. Light comes out as ink and dark as paper, which is harmless
   // for as long as nothing is drawn over them.
   //
+  // It also marks every pixel as holding grayscale, for partial updates to
+  // leave alone until something is drawn there; see `SSD1680::anyProtected`.
+  // So the switch to mono belongs after the grayscale refresh, not before.
+  //
   // Going the other way `buffer2` is stale, so a grayscale picture has to
   // start from a cleared buffer.
   void setInkMode(thinkinkmode_t mode) override {
@@ -200,8 +206,9 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
       //_epd_lut_code = ti_266mfgn_monofull_lut_code;
       //_epd_partial_init_code = ti_266mfgn_monopart_init_code;
       //_epd_partial_lut_code = ti_266mfgn_monopart_lut_code;
-      setColorBuffer(0, true); // layer 0 uninverted
-      setBlackBuffer(0, true); // only one buffer
+      // No mono color has its color bit set, so drawing clears `buffer2`.
+      setColorBuffer(1, false);
+      setBlackBuffer(0, true);
 
       layer_colors[EPD_WHITE] = 0b00;
       layer_colors[EPD_BLACK] = 0b01;
@@ -217,6 +224,9 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     if (blackInverted != was_inverted) {
       for (uint32_t i = 0; i < buffer1_size; ++i) {
         buffer1[i] = ~buffer1[i];
+      }
+      if (mode == THINKINK_MONO) {
+        std::memset(buffer2, 0xFF, buffer2_size);
       }
     }
   }

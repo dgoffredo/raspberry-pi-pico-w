@@ -3,6 +3,7 @@
 
 #include <picoro/debug.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -135,8 +136,8 @@ void SSD1680::_init() {
   buffer1_size = ((uint32_t)w * (uint32_t)h) / 8;
   buffer2_size = buffer1_size;
 
-  buffer1 = (uint8_t*)std::malloc(buffer1_size);
-  buffer2 = (uint8_t*)std::malloc(buffer2_size);
+  buffer1 = (uint8_t*)std::calloc(buffer1_size, 1);
+  buffer2 = (uint8_t*)std::calloc(buffer2_size, 1);
 }
 
 /**************************************************************************/
@@ -289,14 +290,32 @@ static const uint8_t ssd1680_partial_lut[153] = {
 // Load the differential waveform LUT and its analog rails (the trailing
 // EOPT/gate/source/VCOM bytes of the Waveshare partial blob). Reused each
 // partial; cheap, and it overrides the OTP full-refresh LUT left by display().
-void SSD1680::loadPartialWaveform() {
+void SSD1680::loadPartialWaveform(PartialPass pass) {
   uint8_t buf[3];
   uint8_t lut[sizeof ssd1680_partial_lut];
   std::memcpy(lut, ssd1680_partial_lut, sizeof lut);
-  if (!nudge_held_pixels) {
-    // Rows L0 (ink staying ink) and L3 (paper staying paper).
-    std::memset(lut + 0 * 12, 0, 12);
-    std::memset(lut + 3 * 12, 0, 12);
+
+  // After the five 12-byte voltage rows come the 7-byte timing groups. G0
+  // drives only the rows for changing pixels. G1 also drives the rows for
+  // unchanged ones, L0 and L3. Each group uses only its first phase, whose
+  // length in frames is the group's first byte.
+  uint8_t* const g0 = lut + 5 * 12;
+  uint8_t* const g1 = g0 + 7;
+  switch (pass) {
+    case PartialPass::combined:
+      g1[0] = settle_frames;
+      break;
+    case PartialPass::drive:
+      g1[0] = 0;
+      break;
+    case PartialPass::settle:
+      std::memset(g0, 0, 7);
+      g1[0] = settle_frames;
+      // `runPartialPass` gives protected pixels the code for L0, and nothing
+      // the code for L3. Neither may be driven.
+      std::memset(lut + 0 * 12, 0, 12);
+      std::memset(lut + 3 * 12, 0, 12);
+      break;
   }
   EPD_command(SSD1680_WRITE_LUT, lut, sizeof lut);
   buf[0] = 0x22;
@@ -307,6 +326,59 @@ void SSD1680::loadPartialWaveform() {
   EPD_command(SSD1680_SOURCE_VOLTAGE, buf, 3); // 0x04
   buf[0] = 0x36;
   EPD_command(SSD1680_WRITE_VCOM, buf, 1); // 0x2C
+}
+
+bool SSD1680::anyProtected() const {
+  return std::any_of(buffer2, buffer2 + buffer2_size, [](uint8_t byte) { return byte != 0; });
+}
+
+/**************************************************************************/
+/*!
+    @brief one activation of a partial update; see `PartialPass`
+
+    Expects the panel to be powered up and the RAM window to be set.
+*/
+/**************************************************************************/
+picoro::Coroutine<void> SSD1680::runPartialPass(PartialPass pass) {
+  // Without a differential waveform, the activation below would replay the
+  // resident full-refresh one and flash the whole panel.
+  loadPartialWaveform(pass);
+
+  // The counter is reset before each stream.
+  if (pass == PartialPass::settle) {
+    // Not images but codes: (0x26, 0x24) is (1, 0) to push toward ink, (0, 1)
+    // to push toward paper, and (0, 0) to leave alone.
+    setRAMAddress(0, 0);
+    writeRAMCommand(1);
+    dcHigh();
+    for (uint32_t i = 0; i < buffer1_size; ++i) {
+      SPItransfer(~buffer2[i] & ~buffer1[i]);
+    }
+    csHigh();
+    setRAMAddress(0, 0);
+    writeRAMCommand(0);
+    dcHigh();
+    for (uint32_t i = 0; i < buffer1_size; ++i) {
+      SPItransfer(~buffer2[i] & buffer1[i]);
+    }
+    csHigh();
+  } else {
+    // Old image -> RED bank (0x26), new image -> BW bank (0x24).
+    setRAMAddress(0, 0);
+    writeRAMFramebufferToEPD(_prev_buffer, buffer1_size, 1);
+    setRAMAddress(0, 0);
+    writeRAMFramebufferToEPD(buffer1, buffer1_size, 0);
+  }
+
+  // Display Update Control 2 = 0xCC: enable clock+analog, DISPLAY with Display
+  // Mode 2 (differential), and LEAVE analog+OSC powered (unlike 0xCF, which
+  // powers them down after every update -- that power-cycling flickers the whole
+  // screen and fades the held image between partials). Matches GxEPD2's SSD1680
+  // partial path, which stays powered across successive partials.
+  const uint8_t control = 0xCC;
+  EPD_command(SSD1680_DISP_CTRL2, &control, 1);
+  EPD_command(SSD1680_MASTER_ACTIVATE);
+  co_await busy_wait();
 }
 
 /**************************************************************************/
@@ -334,10 +406,6 @@ picoro::Coroutine<void> SSD1680::displayPartial(bool sleep) {
 
   uint8_t buf[4];
 
-  // Load the differential (Mode-2) waveform; without it, 0xCF below just replays
-  // the resident OTP full-refresh LUT and flashes the whole panel.
-  loadPartialWaveform();
-
   // Non-flashing border for the partial pass (empirical — see _partial_border).
   buf[0] = _partial_border;
   EPD_command(SSD1680_WRITE_BORDER, buf, 1);
@@ -358,22 +426,14 @@ picoro::Coroutine<void> SSD1680::displayPartial(bool sleep) {
   buf[3] = (WIDTH - 1) >> 8;
   EPD_command(SSD1680_SET_RAMYPOS, buf, 4);
 
-  // Old image -> RED bank (0x26), new image -> BW bank (0x24). The counter is
-  // reset before each stream.
-  setRAMAddress(0, 0);
-  writeRAMFramebufferToEPD(_prev_buffer, buffer1_size, 1);
-  setRAMAddress(0, 0);
-  writeRAMFramebufferToEPD(buffer1, buffer1_size, 0);
-
-  // Display Update Control 2 = 0xCC: enable clock+analog, DISPLAY with Display
-  // Mode 2 (differential), and LEAVE analog+OSC powered (unlike 0xCF, which
-  // powers them down after every update -- that power-cycling flickers the whole
-  // screen and fades the held image between partials). Matches GxEPD2's SSD1680
-  // partial path, which stays powered across successive partials.
-  buf[0] = 0xCC;
-  EPD_command(SSD1680_DISP_CTRL2, buf, 1);
-  EPD_command(SSD1680_MASTER_ACTIVATE);
-  co_await busy_wait();
+  if (anyProtected()) {
+    co_await runPartialPass(PartialPass::drive);
+    if (settle_frames > 0) {
+      co_await runPartialPass(PartialPass::settle);
+    }
+  } else {
+    co_await runPartialPass(PartialPass::combined);
+  }
 
   // The new image is now on the panel; it becomes the baseline for next time.
   snapshotDisplayed();

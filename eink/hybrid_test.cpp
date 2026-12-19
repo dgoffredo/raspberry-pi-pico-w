@@ -120,8 +120,8 @@ Display::CustomMessage count_message(int n) {
 
 picoro::Coroutine<void> hybrid_test(async_context_t* ctx, picoline::Console& console,
                                     Display& display, int partials) {
-  console.printf("hybrid test: %d partial updates, nudge %s\n", partials,
-                 partial_nudge() ? "on" : "off");
+  console.printf("hybrid test: %d partial updates, settle %d\n", partials,
+                 int(partial_settle()));
   last_drawn = -1;
 
   // Notifying the display server runs it right here, on top of whoever called.

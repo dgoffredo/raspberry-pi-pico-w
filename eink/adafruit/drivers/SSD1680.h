@@ -67,12 +67,14 @@ class SSD1680 : public EPD {
   // display(); displayPartial() maintains it automatically thereafter.
   void snapshotDisplayed();
 
-  // Whether a partial update also drives the pixels that are not changing, for
-  // a single frame, toward what the frame buffer says they are. In black and
-  // white that keeps paper and ink crisp. A grayscale picture underneath has
-  // tones that the frame buffer cannot describe, and there it may add up to
-  // visible drift.
-  bool nudge_held_pixels = true;
+  // How many frames a partial update spends, after driving the pixels that
+  // changed, pushing every black and white pixel toward what it already should
+  // be. That is what keeps the text crisp and clears the ghosts. Zero skips it.
+  //
+  // It never touches pixels laid down by a grayscale refresh and not drawn over
+  // since: they have tones that this would push to black or white, and within
+  // twenty updates it does. See `anyProtected`.
+  uint8_t settle_frames = 1;
 
  protected:
 
@@ -91,7 +93,20 @@ class SSD1680 : public EPD {
   uint8_t writeRAMCommand(uint8_t index);
   void setRAMAddress(uint16_t x, uint16_t y);
   picoro::Coroutine<void> busy_wait();
-  void loadPartialWaveform();
+
+  // The steps of a partial update. `combined` is the whole thing in one go, for
+  // when there is no grayscale on the screen to protect. Otherwise it has to be
+  // two, because the panel picks a pixel's waveform by two bits, and there are
+  // five things to tell apart: turn black, turn white, stay black, stay white,
+  // and leave alone.
+  enum class PartialPass { combined, drive, settle };
+  void loadPartialWaveform(PartialPass pass);
+  picoro::Coroutine<void> runPartialPass(PartialPass pass);
+
+  // In mono, `buffer2` has nothing to show, and instead marks the pixels that
+  // still hold grayscale: `setInkMode` sets every bit, and drawing a pixel
+  // clears its bit.
+  bool anyProtected() const;
 
   void _init();
 };
