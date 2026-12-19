@@ -39,6 +39,17 @@
 #include <spanstream>
 #include <string_view>
 
+// Whether the periodic sensor and clock lines go to the console.
+//
+// Only the routine ones. Errors and one-off announcements are not gated,
+// because a console that has gone quiet on request should still say when
+// something breaks.
+//
+// Not a setting -- it is not persisted. Its whole purpose is to hush the
+// console while you are typing into it, and a box that came back from a reset
+// silently would be worse than a noisy one.
+bool sensor_log_enabled = true;
+
 namespace {
 
 void gather_settings(const Timezone& timezone, const Display& display, Settings* settings) {
@@ -246,6 +257,8 @@ void print_help(picoline::Console& console) {
     "show font\n"
     "show fonts             list the supported fonts by number\n"
     "set font <number>      set the current font by number\n"
+    "show sensor log\n"
+    "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
@@ -297,6 +310,7 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_timezone = "set timezone ";
   constexpr std::string_view set_font = "set font ";
   constexpr std::string_view set_rotation = "set rotation ";
+  constexpr std::string_view set_sensor_log = "set sensor log ";
 
   if (line == "help" || line == "?") {
     print_help(console);
@@ -368,6 +382,19 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     display.font = fonts + i;
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
+  } else if (line == "show sensor log") {
+    console.printf("%s\n", sensor_log_enabled ? "on" : "off");
+  } else if (line.starts_with(set_sensor_log)) {
+    const auto suffix = line.substr(set_sensor_log.size());
+    if (suffix == "on") {
+      sensor_log_enabled = true;
+    } else if (suffix == "off") {
+      sensor_log_enabled = false;
+    } else {
+      console.printf("expected on or off\n");
+      return;
+    }
+    console.printf("%s\n", sensor_log_enabled ? "on" : "off");
   } else if (line == "show rotation") {
     console.printf("%d\n", display.upside_down ? 180 : 0);
   } else if (line.starts_with(set_rotation)) {
@@ -414,8 +441,10 @@ picoro::Coroutine<void> monitor_clock(async_context_t* ctx, picoline::Console& c
     if (!clock.readTime(&now)) {
       console.printf("ds3231: cannot read the time\n");
     } else {
-      console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month, now.day,
-                  now.hour, now.minute, now.second);
+      if (sensor_log_enabled) {
+        console.printf("ds3231: %04d-%02d-%02d %02d:%02d:%02d UTC\n", now.year, now.month,
+                       now.day, now.hour, now.minute, now.second);
+      }
       show_local_time(timezone, display, now);
     }
 
@@ -472,8 +501,10 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
                                                           &humidity_m_percent)) {
         console.printf("scd41: cannot read measurement: error %d\n", rc);
       } else {
-        console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
-                    temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        if (sensor_log_enabled) {
+          console.printf("scd41: %hu ppm CO2, %.1f C, %.1f%% RH\n", co2_ppm,
+                         temperature_m_deg_c / 1000.0, humidity_m_percent / 1000.0);
+        }
         display.co2_ppm = co2_ppm;
         updated = true;
       }
@@ -485,7 +516,9 @@ picoro::Coroutine<void> monitor_sensors(async_context_t* ctx, picoline::Console&
                                                                              &humidity_percent)) {
       console.printf("sht30: cannot read measurement: error %d\n", rc);
     } else {
-      console.printf("sht30: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      if (sensor_log_enabled) {
+        console.printf("sht30: %.1f C, %.1f%% RH\n", celsius, humidity_percent);
+      }
       display.temperature.celsius = celsius;
       display.humidity_percent = std::uint8_t(std::lround(humidity_percent));
       updated = true;
