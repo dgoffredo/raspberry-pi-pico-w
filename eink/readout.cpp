@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iterator>
 #include <numbers>
+#include <string_view>
 
 namespace {
 
@@ -224,16 +225,58 @@ Ink field_ink(SFT_Font* numerals, Emphasis what, double size, const Theme& theme
   return ink;
 }
 
-// The middle of the colon in a 24-hour time, relative to the layout origin.
+// The middle of the colon in a time, relative to the layout origin.
 int colon_middle(SFT_Font* numerals, const char* text, double size,
                  dithered_text::Layout layout) {
   layout.measureOnly = true;
   const dithered_text::TextLine lines[] = {{text, size}};
   const auto stats =
       dithered_text::render(numerals, 0, 0, lines, mono, [](int, int, unsigned) {}, layout);
-  // After the two digits of the hour, which has a leading zero if need be.
+  // After the digits of the hour. A blank digit has no box.
   const auto& boxes = stats[0].boundingBoxes;
-  return boxes.size() > 2 ? boxes[2].x + boxes[2].width / 2 : 0;
+  const std::string_view hour(text, std::strcspn(text, ":"));
+  const std::size_t i = std::size_t(std::count_if(
+      hour.begin(), hour.end(), [](char ch) { return ch >= '0' && ch <= '9'; }));
+  return i < boxes.size() ? boxes[i].x + boxes[i].width / 2 : 0;
+}
+
+// How far a 12-hour time might put ink to either side of the middle of its
+// colon, in a face whose digits differ in width. Goes by the times there are:
+// "22:22" would be a lot wider than "12:22".
+struct ColonSpan {
+  int before = 0;
+  int after = 0;
+};
+
+ColonSpan twelve_hour_span(SFT_Font* numerals, double size, const Theme& theme) {
+  const dithered_text::Layout layout = layout_for(theme, theme.tabularDigits);
+  ColonSpan span;
+  const auto add = [&](int hour, int minute) {
+    char text[16];
+    std::snprintf(text, sizeof text, "%d:%02d", hour, minute);
+    const int colon = colon_middle(numerals, text, size, layout);
+    const Ink ink = measure(numerals, text, size, layout);
+    span.before = std::max(span.before, colon - ink.left);
+    const bool widest = ink.right - colon > span.after;
+    span.after = std::max(span.after, ink.right - colon);
+    return widest;
+  };
+  for (int hour = 1; hour <= 12; ++hour) {
+    add(hour, 0);
+  }
+  // The widest first digit of the minute, and then the widest second digit.
+  int tens = 0;
+  for (int i = 1; i <= 5; ++i) {
+    if (add(12, 10 * i)) {
+      tens = i;
+    }
+  }
+  for (int ones = 1; ones <= 9; ++ones) {
+    add(12, 10 * tens + ones);
+  }
+  span.before += kProportionalPad;
+  span.after += kProportionalPad;
+  return span;
 }
 
 // How far to move the hour toward the colon. With every digit in a slot of the
@@ -290,25 +333,42 @@ ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emp
   const int unit = unit_width(labels, what, time_format, slot.unitSize, theme);
   const int extra = unit ? unit + kUnitGap : 0;
 
+  // Keep the colon in place, rather than the right side, if the digits differ in
+  // width. Then a new minute leaves the hour where it is.
+  const bool by_colon = what == Emphasis::Time && !theme.tabularDigits &&
+                        time_format == Display::Time::Format::TwelveHour;
+  ColonSpan span;
+  Ink ink;
+  int width = 0;
+  const auto measure_value = [&] {
+    ink = field_ink(numerals, what, slot.size, theme);
+    width = ink.width();
+    if (by_colon) {
+      span = twelve_hour_span(numerals, slot.size, theme);
+      width = span.before + span.after;
+    }
+  };
+
   // Ink is only nearly proportional to the size, hence the repetition.
   slot.size = hero_box.height;
-  Ink ink = field_ink(numerals, what, slot.size, theme);
+  measure_value();
   for (int attempt = 0; attempt < 10 && !ink.empty(); ++attempt) {
-    const double scale = std::min(double(hero_box.width - extra) / ink.width(),
+    const double scale = std::min(double(hero_box.width - extra) / width,
                                   double(hero_box.height) / ink.height());
     if (scale >= 1 && (scale < 1.02 || attempt > 4)) {
       break;
     }
     slot.size *= scale >= 1 ? scale : scale * 0.995;
-    ink = field_ink(numerals, what, slot.size, theme);
+    measure_value();
   }
 
   slot.left = hero_box.x;
+  slot.colon = by_colon ? slot.left + span.before : 0;
   slot.middle = hero_box.y + hero_box.height / 2;
-  slot.unitLeft = slot.left + ink.width() + kUnitGap;
+  slot.unitLeft = slot.left + width + kUnitGap;
   slot.box = {.x = slot.left,
               .y = slot.middle - ink.height() / 2,
-              .width = ink.width() + extra,
+              .width = width + extra,
               .height = ink.height()};
 
   // With no unit at its right, a time looks better in the center. Go by the
