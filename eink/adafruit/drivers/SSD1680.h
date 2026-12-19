@@ -50,6 +50,10 @@ class SSD1680 : public EPD {
   picoro::Coroutine<void> begin();
   picoro::Coroutine<void> powerUp();
   picoro::Coroutine<void> update();
+
+  // How long the panel was busy with the most recent full refresh.
+  static inline int last_update_ms = 0;
+
   picoro::Coroutine<void> powerDown();
 
   // --- Partial (Mode-2 differential) update -----------------------------

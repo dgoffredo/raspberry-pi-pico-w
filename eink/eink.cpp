@@ -269,8 +269,12 @@ void print_help(picoline::Console& console) {
     "show layout\n"
     "set layout <header|lines>  one big value, or three equal lines\n"
     "show chrome\n"
-    "set chrome <mono|gray>  black and white with a quick full refresh, or smoother\n"
-    "                       text in the header with a slow one\n"
+    "set chrome <mono|gray>  black and white with a quicker full refresh, or smoother\n"
+    "                       text in the header\n"
+    "show refresh time      how long the panel took for its last full refresh\n"
+    "show gray flashes\n"
+    "set gray flashes <1|2>  flashes in a grayscale full refresh; one is quicker, but\n"
+    "                       may leave ghosts\n"
     "show emphasis\n"
     "set emphasis <co2|temperature|humidity|time>  which value is the big one\n"
     "cycle emphasis\n"
@@ -344,6 +348,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_emphasis = "set emphasis ";
   constexpr std::string_view set_partials = "set partials ";
   constexpr std::string_view set_settle = "set partial settle ";
+  constexpr std::string_view set_gray_flashes = "set gray flashes ";
+  using Panel = adafruit::ThinkInk_266_Grayscale4_MFGN;
   constexpr std::string_view test_hybrid = "test hybrid ";
 
   if (line == "help" || line == "?") {
@@ -483,6 +489,19 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
     }
     set_partial_settle(std::uint8_t(frames));
     console.printf("%d\n", int(partial_settle()));
+  } else if (line == "show refresh time") {
+    console.printf("%d ms\n", Panel::last_update_ms);
+  } else if (line == "show gray flashes") {
+    console.printf("%d\n", Panel::grayFlashes());
+  } else if (line.starts_with(set_gray_flashes)) {
+    const auto suffix = line.substr(set_gray_flashes.size());
+    if (suffix != "1" && suffix != "2") {
+      console.printf("expected 1 or 2\n");
+      return;
+    }
+    Panel::setGrayFlashes(suffix == "1" ? 1 : 2);
+    display.requestFullRefresh();
+    display.notifyOfUpdate();
   } else if (line == "test hybrid") {
     hybrid_test(ctx, console, display, 100).detach();
   } else if (line.starts_with(test_hybrid)) {

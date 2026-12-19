@@ -3,6 +3,8 @@
 
 #include <picoro/debug.h>
 
+#include <pico/time.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -172,8 +174,10 @@ picoro::Coroutine<void> SSD1680::update() {
 
   buf[0] = _display_update_val; // varies for mono vs gray4 mode
   EPD_command(SSD1680_DISP_CTRL2, buf, 1);
+  const absolute_time_t start = get_absolute_time();
   EPD_command(SSD1680_MASTER_ACTIVATE);
   co_await busy_wait();
+  last_update_ms = int(absolute_time_diff_us(start, get_absolute_time()) / 1000);
 }
 
 /**************************************************************************/
