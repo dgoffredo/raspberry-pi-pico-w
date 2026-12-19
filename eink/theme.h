@@ -66,3 +66,7 @@ struct Theme {
 
 inline constexpr std::size_t kThemeCount = 7;
 extern const Theme themes[kThemeCount];
+
+// `text` is an index into `themes`, or the beginning of exactly one theme's name,
+// in any case. Otherwise, returns null.
+const Theme* find_theme(std::string_view text);

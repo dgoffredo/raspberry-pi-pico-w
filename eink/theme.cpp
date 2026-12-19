@@ -1,5 +1,9 @@
 #include <theme.h>
 
+#include <algorithm>
+#include <cctype>
+#include <charconv>
+
 namespace {
 
 constexpr const char* emphasis_names[kEmphasisCount] = {"co2", "temperature", "humidity", "time"};
@@ -90,3 +94,33 @@ const Theme themes[kThemeCount] = {
      .tracking = 0.10,
      .tabularDigits = true},
 };
+
+const Theme* find_theme(std::string_view text) {
+  std::size_t index;
+  const char* const end = text.data() + text.size();
+  if (const auto [rest, error] = std::from_chars(text.data(), end, index);
+      error == std::errc() && rest == end) {
+    return index < kThemeCount ? themes + index : nullptr;
+  }
+
+  const Theme* found = nullptr;
+  for (const Theme& theme : themes) {
+    const std::string_view name = theme.name;
+    const bool matches =
+        text.size() <= name.size() &&
+        std::equal(text.begin(), text.end(), name.begin(), [](unsigned char a, unsigned char b) {
+          return std::tolower(a) == std::tolower(b);
+        });
+    if (!matches) {
+      continue;
+    }
+    if (text.size() == name.size()) {
+      return &theme;  // even if another name goes on from here
+    }
+    if (found != nullptr) {
+      return nullptr;
+    }
+    found = &theme;
+  }
+  return found;
+}

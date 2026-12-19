@@ -259,7 +259,7 @@ void print_help(picoline::Console& console) {
     "font demo              render each font's name in that font on the eink display\n"
     "show font\n"
     "show fonts             list the supported fonts by number\n"
-    "set font <number>      set the current font by number\n"
+    "set font <font>        by number, or by the beginning of its name, e.g. \"comic\"\n"
     "show layout\n"
     "set layout <header|lines>  one big value, or three equal lines\n"
     "show chrome\n"
@@ -405,19 +405,13 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       console.printf("%d %s %s\n", int(i), (themes + i == display.theme ? "(current)" : "         "), themes[i].name);
     }
   } else if (line.starts_with(set_font)) {
-    const auto suffix = line.substr(set_font.size());
-    std::ispanstream stream(suffix);
-    std::size_t i;
-    stream >> i;
-    if (!stream) {
-      console.printf("Invalid font number: %.*s\n", int(suffix.size()), suffix.data());
+    const Theme* const theme = find_theme(line.substr(set_font.size()));
+    if (theme == nullptr) {
+      console.printf("expected a number, or the beginning of exactly one name, from \"show fonts\"\n");
       return;
     }
-    if (i >= kThemeCount) {
-      console.printf("Font number (%d) out of range. See \"show fonts\".\n", int(i));
-      return;
-    }
-    display.theme = themes + i;
+    display.theme = theme;
+    console.printf("%s\n", theme->name);
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
   } else if (line == "show sensor log") {
