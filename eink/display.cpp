@@ -48,9 +48,9 @@ std::uint8_t Display::Temperature::display() const {
 }
 
 Display::Display() {
-    time.hour12 = 12;
+    time.hour = 12;
     time.minute = 45;
-    time.meridiem = Time::Meridiem::PM;
+    time.format = Time::Format::TwelveHour;
     co2_ppm = 1200;
     temperature.celsius = 24.44;
     temperature.unit = Temperature::Unit::Fahrenheit;
@@ -244,9 +244,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
 
     const SensorReading latest = sensor_reading_of(display);
     const bool data_changed =
-        shown.time.hour12 != latest.time.hour12 ||
-        shown.time.minute != latest.time.minute ||
-        shown.time.meridiem != latest.time.meridiem ||
+        shown.time != latest.time ||
         shown.co2_ppm != latest.co2_ppm ||
         shown.temperature.display() != latest.temperature.display() ||
         shown.temperature.unit != latest.temperature.unit ||
@@ -257,6 +255,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
         layout != display.layout ||
         (display.layout == Layout::Header &&
          (emphasis != display.emphasis || mono_chrome != display.mono_chrome ||
+          shown.time.format != latest.time.format ||  // changes the fit
           (display.emphasis == Emphasis::Time && shown.date != latest.date)));
 
     if (!data_changed && !chrome_changed && !theme_changed && !full_redraw_pending) {
@@ -279,7 +278,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
         eink.setInkMode(mono_chrome ? adafruit::THINKINK_MONO
                                     : adafruit::THINKINK_GRAYSCALE4);
         eink.clearBuffer();
-        fit = readout_fit(numerals, labels, *theme, emphasis);
+        fit = readout_fit(numerals, labels, *theme, emphasis, shown.time.format);
         draw_chrome(eink, labels, *theme, emphasis, shown.date);
       }
       draw_fields(eink, numerals, labels, *theme, fit, shown);

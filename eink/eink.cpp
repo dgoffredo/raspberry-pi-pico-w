@@ -60,6 +60,7 @@ void gather_settings(const Timezone& timezone, const Display& display, Settings*
   settings->emphasis = char('0' + int(display.emphasis));
   settings->layout = char('0' + int(display.layout));
   settings->mono_chrome = display.mono_chrome;
+  settings->twenty_four_hour = display.time.format == Display::Time::Format::TwentyFourHour;
   std::snprintf(settings->font, sizeof settings->font, "%s", display.theme->name);
   std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
 }
@@ -73,6 +74,8 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
 
   display.upside_down = settings.upside_down;
   display.mono_chrome = settings.mono_chrome;
+  display.time.format = settings.twenty_four_hour ? Display::Time::Format::TwentyFourHour
+                                                  : Display::Time::Format::TwelveHour;
 
   if (const int i = settings.emphasis - '0'; i >= 0 && i < int(kEmphasisCount)) {
     display.emphasis = Emphasis(i);
@@ -203,15 +206,6 @@ picoro::Coroutine<void> monitor_temperature_unit_button(async_context_t* ctx,
 
 namespace {
 
-Display::Time to_12_hour(const DS3231::Datetime& when) {
-  Display::Time result;
-  result.minute = std::uint8_t(when.minute);
-  result.meridiem = when.hour < 12 ? Display::Time::Meridiem::AM : Display::Time::Meridiem::PM;
-  const int hour12 = when.hour % 12;
-  result.hour12 = std::uint8_t(hour12 == 0 ? 12 : hour12);
-  return result;
-}
-
 bool is_leap_year(int year) {
   return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
 }
@@ -279,6 +273,8 @@ void print_help(picoline::Console& console) {
     "set emphasis <co2|temperature|humidity|time>  which value is the big one\n"
     "cycle emphasis\n"
     "set unit <C|F>         same as pressing the temperature unit button\n"
+    "show clock\n"
+    "set clock <12|24>      12-hour or 24-hour time\n"
     "show sensor log\n"
     "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
@@ -302,6 +298,7 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
   console.printf("font          %s\n", settings.font);
   console.printf("time zone     %s\n", settings.time_zone);
   console.printf("unit          %c\n", settings.temperature_unit);
+  console.printf("clock         %s\n", settings.twenty_four_hour ? "24" : "12");
   console.printf("layout        %s\n", layout_name(display.layout));
   console.printf("chrome        %s\n", display.mono_chrome ? "mono" : "gray");
   console.printf("emphasis      %s\n", emphasis_name(display.emphasis));
@@ -316,7 +313,8 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
 void show_local_time(Timezone& timezone, Display& display, const DS3231::Datetime& utc) {
   DS3231::Datetime local;
   if (timezone.localize(utc, &local)) {
-    display.time = to_12_hour(local);
+    display.time.hour = std::uint8_t(local.hour);
+    display.time.minute = std::uint8_t(local.minute);
     display.date = {.month = std::uint8_t(local.month),
                     .day = std::uint8_t(local.day),
                     .day_of_week = std::uint8_t(local.day_of_week)};
@@ -465,6 +463,14 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "set unit C" || line == "set unit F") {
     display.temperature.unit = line.back() == 'C' ? Display::Temperature::Unit::Celsius
                                                   : Display::Temperature::Unit::Fahrenheit;
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show clock") {
+    console.printf("%s\n",
+                   display.time.format == Display::Time::Format::TwentyFourHour ? "24" : "12");
+  } else if (line == "set clock 12" || line == "set clock 24") {
+    display.time.format = line.ends_with("24") ? Display::Time::Format::TwentyFourHour
+                                               : Display::Time::Format::TwelveHour;
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
   } else if (line == "show partials") {

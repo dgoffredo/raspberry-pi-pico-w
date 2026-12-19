@@ -46,9 +46,10 @@ class Display {
 
 public:
     struct Time {
-        std::uint8_t hour12;
+        std::uint8_t hour;  // 0 to 23
         std::uint8_t minute;
-        enum class Meridiem : std::uint8_t { AM, PM } meridiem;
+        enum class Format : std::uint8_t { TwelveHour, TwentyFourHour } format;
+        bool operator==(const Time&) const = default;
     } time;
     short co2_ppm;
     struct Temperature {

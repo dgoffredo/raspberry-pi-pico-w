@@ -55,7 +55,7 @@ struct ReadoutFit {
 // Depends only on the arguments, so it is good until the chrome is redrawn.
 // `numerals` and `labels` are the theme's faces, and may be the same pointer.
 ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
-                       Emphasis emphasis);
+                       Emphasis emphasis, Display::Time::Format time_format);
 
 // Expects a blank screen, and draws in whichever ink mode that is in. Draws
 // nothing inside of any field.

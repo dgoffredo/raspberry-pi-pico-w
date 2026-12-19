@@ -25,12 +25,13 @@ struct alignas(FLASH_PAGE_SIZE) Record {
   char upside_down;
   char font[64];
   char time_zone[64];
-  // These three were the start of `wifi_ssid`, which nothing has ever filled in.
+  // These four were the start of `wifi_ssid`, which nothing has ever filled in.
   // So, as with `upside_down`, older records are still valid and have zeros.
   char emphasis;
   char layout;
   char mono_chrome;
-  char wifi_ssid[29];
+  char twenty_four_hour;
+  char wifi_ssid[28];
   char wifi_password[64];
   std::uint32_t crc32;
 };
@@ -68,6 +69,7 @@ void encode(const Settings& settings, Record* record) {
   record->emphasis = settings.emphasis;
   record->layout = settings.layout;
   record->mono_chrome = settings.mono_chrome;
+  record->twenty_four_hour = settings.twenty_four_hour;
   std::memcpy(record->font, settings.font, sizeof record->font);
   std::memcpy(record->time_zone, settings.time_zone, sizeof record->time_zone);
   std::memcpy(record->wifi_ssid, settings.wifi_ssid, sizeof record->wifi_ssid);
@@ -82,6 +84,7 @@ void decode(const Record& record, Settings* settings) {
   settings->emphasis = record.emphasis;
   settings->layout = record.layout;
   settings->mono_chrome = record.mono_chrome;
+  settings->twenty_four_hour = record.twenty_four_hour;
   std::memcpy(settings->font, record.font, sizeof settings->font);
   std::memcpy(settings->time_zone, record.time_zone, sizeof settings->time_zone);
   std::memcpy(settings->wifi_ssid, record.wifi_ssid, sizeof settings->wifi_ssid);

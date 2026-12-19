@@ -39,8 +39,12 @@ constexpr int kUnitGap = 7;
 constexpr int kFooterUnitGap = 4;
 // At least this much between the footer's values.
 constexpr int kFooterGap = 12;
-// The footer's units, relative to its values.
+// The footer's units, relative to its values. "AM" and "PM" are larger, because
+// they are the units that say something.
 constexpr double kFooterUnitScale = 0.62;
+constexpr double kFooterMeridiemScale = 0.72;
+// The same, but for the large value, and relative to `Theme::unitCap`.
+constexpr double kMeridiemScale = 1.2;
 
 // Slack on the fields of a face whose digits differ in width, where measuring
 // each digit repeated is only a close bound.
@@ -114,6 +118,15 @@ double size_for_cap(SFT_Font* font, double cap, const dithered_text::Layout& lay
 
 // ---------------------------------------------------------------- the values
 
+const char* meridiem(const Display::Time& time) { return time.hour < 12 ? "AM" : "PM"; }
+
+char* append_hour(char* out, const char* end, const Display::Time& time) {
+  if (time.format == Display::Time::Format::TwentyFourHour) {
+    return appendFixedWidthDigits(out, end, time.hour, 2, true);
+  }
+  return appendFixedWidthDigits(out, end, time.hour % 12 == 0 ? 12 : time.hour % 12, 2);
+}
+
 struct Field {
   char value[16];
   const char* unit;     // empty when the value says its own
@@ -144,11 +157,12 @@ Field field_of(const SensorReading& data, Emphasis what) {
       std::snprintf(p, std::size_t(end - p), "%%");
       break;
     case Emphasis::Time: {
-      p = appendFixedWidthDigits(begin, end, data.time.hour12, 2);
+      p = append_hour(begin, end, data.time);
       std::snprintf(p, std::size_t(end - p), ":%02d", int(data.time.minute));
-      const bool am = data.time.meridiem == Display::Time::Meridiem::AM;
-      field.unit = am ? "AM" : "PM";
-      field.unitAlt = am ? "PM" : "AM";
+      if (data.time.format == Display::Time::Format::TwelveHour) {
+        field.unit = meridiem(data.time);
+        field.unitAlt = data.time.hour < 12 ? "PM" : "AM";
+      }
       break;
     }
   }
@@ -183,7 +197,7 @@ Ink field_ink(SFT_Font* numerals, Emphasis what, double size, const Theme& theme
   SensorReading probe{};
   probe.co2_ppm = 8888;
   probe.humidity_percent = 88;
-  probe.time.hour12 = 88;
+  probe.time.hour = 10;
   probe.temperature.celsius = 35;  // two digits in either unit
 
   Ink ink;
@@ -208,8 +222,11 @@ Ink field_ink(SFT_Font* numerals, Emphasis what, double size, const Theme& theme
 }
 
 // The width set aside for the unit, not counting the gap before it.
-int unit_width(SFT_Font* labels, Emphasis what, double size, const Theme& theme) {
-  const Field field = field_of({}, what);
+int unit_width(SFT_Font* labels, Emphasis what, Display::Time::Format time_format, double size,
+               const Theme& theme) {
+  SensorReading probe{};
+  probe.time.format = time_format;
+  const Field field = field_of(probe, what);
   if (field.unit[0] == '\0') {
     return 0;
   }
@@ -220,11 +237,15 @@ int unit_width(SFT_Font* labels, Emphasis what, double size, const Theme& theme)
 
 // ------------------------------------------------------------------ the fits
 
-ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis what) {
+ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis what,
+                   Display::Time::Format time_format) {
   ValueSlot slot{};
   slot.what = what;
   slot.unitSize = size_for_cap(labels, theme.unitCap, layout_for(theme));
-  const int unit = unit_width(labels, what, slot.unitSize, theme);
+  if (what == Emphasis::Time) {
+    slot.unitSize *= kMeridiemScale;
+  }
+  const int unit = unit_width(labels, what, time_format, slot.unitSize, theme);
   const int extra = unit ? unit + kUnitGap : 0;
 
   // Ink is only nearly proportional to the size, hence the repetition.
@@ -250,10 +271,14 @@ ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emp
   return slot;
 }
 
+double footer_unit_scale(Emphasis what) {
+  return what == Emphasis::Time ? kFooterMeridiemScale : kFooterUnitScale;
+}
+
 // The three values that are not `hero`, at the largest one size that fits all
 // of them, spread out to fill the footer.
 void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis hero,
-                ValueSlot* slots) {
+                Display::Time::Format time_format, ValueSlot* slots) {
   constexpr int count = kEmphasisCount - 1;
   for (std::size_t i = 0, column = 0; i < kEmphasisCount; ++i) {
     if (Emphasis(i) != hero) {
@@ -271,7 +296,8 @@ void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphas
     int height = 1;
     for (int i = 0; i < count; ++i) {
       const Ink ink = field_ink(numerals, slots[i].what, size, theme);
-      const int unit = unit_width(labels, slots[i].what, size * kFooterUnitScale, theme);
+      const int unit = unit_width(labels, slots[i].what, time_format,
+                                  size * footer_unit_scale(slots[i].what), theme);
       value_widths[i] = ink.width();
       widths[i] = ink.width() + (unit ? unit + kFooterUnitGap : 0);
       total += widths[i];
@@ -290,7 +316,7 @@ void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphas
   for (int i = 0; i < count; ++i) {
     ValueSlot& slot = slots[i];
     slot.size = size;
-    slot.unitSize = size * kFooterUnitScale;
+    slot.unitSize = size * footer_unit_scale(slot.what);
     slot.left = x;
     slot.middle = footer_box.y + footer_box.height / 2;
     slot.unitLeft = x + value_widths[i] + kFooterUnitGap;
@@ -377,7 +403,7 @@ void clock_mark(adafruit::GFX& eink, const Display::Rect& box, const Display::Ti
   ring(eink, cx, cy, r, 2, color);
 
   // The hour hand creeps, so that it isn't still at 10 when it is 10:59.
-  const double hour = (time.hour12 % 12 + time.minute / 60.0) / 12;
+  const double hour = (time.hour % 12 + time.minute / 60.0) / 12;
   const double minute = time.minute / 60.0;
   const struct { double turn, length; } hands[] = {{hour, 0.5}, {minute, 0.75}};
   for (const auto& [turn, length] : hands) {
@@ -419,11 +445,11 @@ SensorReading sensor_reading_of(const Display& display) {
 }
 
 ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
-                       Emphasis emphasis) {
+                       Emphasis emphasis, Display::Time::Format time_format) {
   ReadoutFit fit{};
   fit.emphasis = emphasis;
-  fit.slots[0] = fit_hero(numerals, labels, theme, emphasis);
-  fit_footer(numerals, labels, theme, emphasis, fit.slots + 1);
+  fit.slots[0] = fit_hero(numerals, labels, theme, emphasis, time_format);
+  fit_footer(numerals, labels, theme, emphasis, time_format, fit.slots + 1);
   return fit;
 }
 
@@ -511,9 +537,11 @@ void draw_lines(adafruit::GFX& eink, SFT_Font* font, const FontInfo& font_info,
   p = appendFixedWidthDigits(temperature_and_time, end, data.temperature.display(), 2);
   p += std::snprintf(p, std::size_t(end - p), "°%c ",
                      data.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
-  p = appendFixedWidthDigits(p, end, data.time.hour12, 2);
-  std::snprintf(p, std::size_t(end - p), ":%02d %s", int(data.time.minute),
-                data.time.meridiem == Display::Time::Meridiem::AM ? "AM" : "PM");
+  p = append_hour(p, end, data.time);
+  p += std::snprintf(p, std::size_t(end - p), ":%02d", int(data.time.minute));
+  if (data.time.format == Display::Time::Format::TwelveHour) {
+    std::snprintf(p, std::size_t(end - p), " %s", meridiem(data.time));
+  }
 
   char humidity[32];
   p = appendFixedWidthDigits(humidity, std::end(humidity), data.humidity_percent, 2);

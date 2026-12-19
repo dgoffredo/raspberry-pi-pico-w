@@ -11,7 +11,7 @@ class Timezone;
 struct Settings {
   char font[64];
   char time_zone[64];
-  char wifi_ssid[29];
+  char wifi_ssid[28];
   char wifi_password[64];
   char temperature_unit;
   bool upside_down;
@@ -19,6 +19,7 @@ struct Settings {
   char emphasis;
   char layout;
   bool mono_chrome;
+  bool twenty_four_hour;
 };
 
 class SettingsStore {
