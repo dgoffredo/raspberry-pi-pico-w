@@ -22,7 +22,6 @@
 
 #include <pico/async_context_poll.h>
 #include <pico/bootrom.h>
-#include <pico/cyw43_arch.h>
 // #include <pico/status_led.h>
 #include <pico/stdlib.h>
 #include <pico/time.h>

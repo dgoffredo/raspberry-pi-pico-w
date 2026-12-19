@@ -7,7 +7,6 @@
 
 #include <picoro/sleep.h>
 
-#include <pico/cyw43_arch.h>
 
 #include <algorithm>
 #include <chrono>

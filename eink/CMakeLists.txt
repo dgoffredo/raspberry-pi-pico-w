@@ -121,11 +121,6 @@ target_include_directories(eink PRIVATE
 target_compile_definitions(eink PRIVATE
         PICO_STACK_SIZE=0x1000
 
-        # We use the CYW43 only for the on-board LED, so the driver does not
-        # need lwIP. Undefined, this defaults to 1 and pulls in the TCP/IP
-        # stack along with its timers.
-        CYW43_LWIP=0
-
         # SDK 2.3.0 added a workaround (on by default for RP2350, which uses
         # software spin locks due to errata E2) that inserts an extra `__wfe()`
         # into the blocking sync waits, to swallow the spurious event that
@@ -164,7 +159,6 @@ target_link_libraries(eink
         picoro_sleep
 
         # pico_status_led
-        pico_cyw43_arch_poll
         pico_stdlib
         pico_time
 
