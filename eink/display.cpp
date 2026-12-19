@@ -59,6 +59,7 @@ Display::Display() {
     date = {};
     theme = themes;
     layout = Layout::Header;
+    mono_chrome = false;
     emphasis = Emphasis::Co2;
     upside_down = false;
     custom_message_id = 0;
@@ -160,6 +161,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
   SFT_Font* numerals = nullptr;
   SFT_Font* labels = nullptr;  // often the same as `numerals`
   Layout layout = {};
+  bool mono_chrome = false;
   Emphasis emphasis = {};
   ReadoutFit fit = {};
   SensorReading shown = {};
@@ -255,7 +257,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
     const bool chrome_changed =
         layout != display.layout ||
         (display.layout == Layout::Header &&
-         (emphasis != display.emphasis ||
+         (emphasis != display.emphasis || mono_chrome != display.mono_chrome ||
           (display.emphasis == Emphasis::Time && shown.date != latest.date)));
 
     if (!data_changed && !chrome_changed && !theme_changed && !full_redraw_pending) {
@@ -266,6 +268,7 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
                       partials_since_full >= max_partials;
     shown = latest;
     layout = display.layout;
+    mono_chrome = display.mono_chrome;
     emphasis = display.emphasis;
 
     if (layout == Layout::Lines) {
@@ -274,7 +277,8 @@ picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& 
     } else {
       if (full) {
         // The mode has to stay put until after the refresh.
-        eink.setInkMode(adafruit::THINKINK_GRAYSCALE4);
+        eink.setInkMode(mono_chrome ? adafruit::THINKINK_MONO
+                                    : adafruit::THINKINK_GRAYSCALE4);
         eink.clearBuffer();
         fit = readout_fit(numerals, labels, *theme, emphasis);
         draw_chrome(eink, labels, *theme, emphasis, shown.date);

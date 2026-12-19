@@ -11,13 +11,14 @@ class Timezone;
 struct Settings {
   char font[64];
   char time_zone[64];
-  char wifi_ssid[30];
+  char wifi_ssid[29];
   char wifi_password[64];
   char temperature_unit;
   bool upside_down;
   // '0' plus the value of the `Emphasis` or `Layout`, or zero if never saved.
   char emphasis;
   char layout;
+  bool mono_chrome;
 };
 
 class SettingsStore {

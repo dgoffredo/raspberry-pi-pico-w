@@ -60,6 +60,7 @@ void gather_settings(const Timezone& timezone, const Display& display, Settings*
   settings->upside_down = display.upside_down;
   settings->emphasis = char('0' + int(display.emphasis));
   settings->layout = char('0' + int(display.layout));
+  settings->mono_chrome = display.mono_chrome;
   std::snprintf(settings->font, sizeof settings->font, "%s", display.theme->name);
   std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
 }
@@ -72,6 +73,7 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
   }
 
   display.upside_down = settings.upside_down;
+  display.mono_chrome = settings.mono_chrome;
 
   if (const int i = settings.emphasis - '0'; i >= 0 && i < int(kEmphasisCount)) {
     display.emphasis = Emphasis(i);
@@ -267,6 +269,9 @@ void print_help(picoline::Console& console) {
     "set font <number>      set the current font by number\n"
     "show layout\n"
     "set layout <header|lines>  one big value, or three equal lines\n"
+    "show chrome\n"
+    "set chrome <mono|gray>  black and white with a quick full refresh, or smoother\n"
+    "                       text in the header with a slow one\n"
     "show emphasis\n"
     "set emphasis <co2|temperature|humidity|time>  which value is the big one\n"
     "cycle emphasis\n"
@@ -295,6 +300,7 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
   console.printf("time zone     %s\n", settings.time_zone);
   console.printf("unit          %c\n", settings.temperature_unit);
   console.printf("layout        %s\n", layout_name(display.layout));
+  console.printf("chrome        %s\n", display.mono_chrome ? "mono" : "gray");
   console.printf("emphasis      %s\n", emphasis_name(display.emphasis));
   console.printf("rotation      %d\n", settings.upside_down ? 180 : 0);
   if (store.slot() < 0) {
@@ -431,6 +437,12 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       console.printf("expected header or lines\n");
       return;
     }
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show chrome") {
+    console.printf("%s\n", display.mono_chrome ? "mono" : "gray");
+  } else if (line == "set chrome mono" || line == "set chrome gray") {
+    display.mono_chrome = line.ends_with("mono");
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
   } else if (line == "show emphasis") {

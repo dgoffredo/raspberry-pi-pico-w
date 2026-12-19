@@ -67,6 +67,9 @@ public:
     } date;
     const Theme* theme;
     Layout layout;
+    // Draw the parts of the readout that seldom change in black and white too.
+    // It costs them their antialiasing, and spares the slow grayscale refresh.
+    bool mono_chrome;
     Emphasis emphasis;
     // Turn the picture 180 degrees, for reading the box upside down. The panel
     // has no orientation of its own; this is GFX rotation 2, applied in

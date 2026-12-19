@@ -2,8 +2,6 @@
 
 #include <dithered_text.h>
 
-#include <adafruit/EPD.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -430,15 +428,16 @@ double tracked_width(SFT_Font* font, const char* text, double size, double track
 
 // Letterspaced, which `dithered_text::render` cannot do, so one character at a
 // time. They share an origin, and so a baseline.
+template <std::size_t Levels>
 void draw_tracked(adafruit::GFX& eink, SFT_Font* font, const char* text, double size,
-                  double tracking, int x, int origin_y, const dithered_text::Layout& layout) {
+                  const unsigned (&palette)[Levels], double tracking, int x, int origin_y, const dithered_text::Layout& layout) {
   double pen = x;
   while (*text != '\0') {
     const char* const start = text;
     const SFT_UChar cp = dithered_text::detail::nextCodepoint(text);
     char one[5] = {};
     std::memcpy(one, start, std::min(std::size_t(text - start), sizeof one - 1));
-    draw_at(eink, font, one, size, gray, int(std::lround(pen)), origin_y, layout);
+    draw_at(eink, font, one, size, palette, int(std::lround(pen)), origin_y, layout);
     pen += advance_of(font, cp, size) + size * tracking;
   }
 }
@@ -464,7 +463,7 @@ ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
   return fit;
 }
 
-void draw_chrome(adafruit::GFX& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
+void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
                  const Display::Date& date) {
   switch (emphasis) {
     case Emphasis::Co2:
@@ -486,8 +485,12 @@ void draw_chrome(adafruit::GFX& eink, SFT_Font* labels, const Theme& theme, Emph
   double size = size_for_cap(labels, theme.labelCap, layout);
   size *= std::min(1.0, kLabelWidth / tracked_width(labels, label, size, theme.tracking));
   const Ink cap = measure(labels, "H", size, layout);
-  draw_tracked(eink, labels, label, size, theme.tracking, kLabelX,
-               mark_box.y + mark_box.height / 2 - (cap.top + cap.bottom) / 2, layout);
+  const int y = mark_box.y + mark_box.height / 2 - (cap.top + cap.bottom) / 2;
+  if (eink.getMode() == adafruit::THINKINK_MONO) {
+    draw_tracked(eink, labels, label, size, mono, theme.tracking, kLabelX, y, layout);
+  } else {
+    draw_tracked(eink, labels, label, size, gray, theme.tracking, kLabelX, y, layout);
+  }
 
   eink.drawFastHLine(kMargin, kHeaderRuleY, kContentWidth, adafruit::EPD_DARK);
   eink.drawFastHLine(kMargin, kFooterRuleY, kContentWidth, adafruit::EPD_DARK);

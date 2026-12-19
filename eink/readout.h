@@ -3,7 +3,8 @@
 // The sensor readout, in two layers, because only some of it changes:
 //
 //   CHROME  the mark, the label or date, and the rules. Four-level grayscale,
-//           put down by a full refresh, and redrawn only when it changes.
+//           unless `Display::mono_chrome`. Put down by a full refresh, and
+//           redrawn only when it changes.
 //
 //   FIELDS  the values and their units, and the clock's face. Strictly black
 //           and white, and redrawn by a partial update, which leaves the
@@ -15,6 +16,7 @@
 #include <display.h>
 #include <theme.h>
 
+#include <adafruit/EPD.h>
 #include <adafruit/GFX.h>
 
 #include <libschrift/schrift.h>
@@ -57,9 +59,9 @@ struct ReadoutFit {
 ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                        Emphasis emphasis);
 
-// Expects a blank screen in whichever ink mode it should draw in. Draws nothing
-// inside of the rectangles in `ReadoutFit`.
-void draw_chrome(adafruit::GFX& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
+// Expects a blank screen, and draws in whichever ink mode that is in. Draws
+// nothing inside of the rectangles in `ReadoutFit`.
+void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
                  const Display::Date& date);
 
 // Clears each rectangle in `fit` and draws its value.
