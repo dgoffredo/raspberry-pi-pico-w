@@ -60,12 +60,6 @@ struct ReadoutFit {
 ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                        Emphasis emphasis, Display::Time::Format time_format);
 
-// Leave this many more pixels above and below the large value, at its expense.
-// For finding out by looking whether the screen is crowded. Takes effect with
-// the next full refresh.
-void set_hero_inset(int pixels);
-int hero_inset();
-
 // Expects a blank screen, and draws in whichever ink mode that is in. Draws
 // nothing inside of any field.
 void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme,
