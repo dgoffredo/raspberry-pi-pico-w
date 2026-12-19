@@ -29,6 +29,7 @@ const char* emphasis_name(Emphasis emphasis);
 // Returns false and leaves `*out` alone if `text` is not one of the names.
 bool parse_emphasis(std::string_view text, Emphasis* out);
 
+// Saved in the settings by number, so add to the end.
 enum class Layout : std::uint8_t {
   // One large value under a mark and a label, the other three in a row below.
   Header,
@@ -52,11 +53,8 @@ struct Theme {
   // work at the primary's threshold.
   float threshold;
 
-  // Cap heights in pixels. These are maxima: whatever does not fit its slot is
-  // shrunk until it does.
-  float labelCap;
+  // The cap height, in pixels, of the large value's unit.
   float unitCap;
-  float footerCap;
 
   // Letterspacing of the header, as a fraction of the em.
   float tracking;

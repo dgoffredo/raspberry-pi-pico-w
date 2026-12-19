@@ -34,9 +34,7 @@ const Theme themes[kThemeCount] = {
      .numerals = &face_ibm_plex_cond_bold,
      .labels = &face_ibm_plex_sans,
      .threshold = 0.50,
-     .labelCap = 11,
      .unitCap = 16,
-     .footerCap = 17,
      .tracking = 0.11,
      .tabularDigits = true},
 
@@ -44,9 +42,7 @@ const Theme themes[kThemeCount] = {
      .numerals = &face_comic_sans_bold,
      .labels = &face_comic_sans_bold,
      .threshold = 0.50,
-     .labelCap = 10,
      .unitCap = 15,
-     .footerCap = 16,
      .tracking = 0.06,
      .tabularDigits = true},
 
@@ -55,9 +51,7 @@ const Theme themes[kThemeCount] = {
      // Lato Light at label size loses the crossbars of its T's.
      .labels = &face_lato_regular,
      .threshold = 0.45,
-     .labelCap = 11,
      .unitCap = 16,
-     .footerCap = 17,
      .tracking = 0.13,
      .tabularDigits = true},
 
@@ -66,9 +60,7 @@ const Theme themes[kThemeCount] = {
      // A serif's hairlines are the first thing the threshold drops.
      .labels = &face_noto_serif_bold,
      .threshold = 0.40,
-     .labelCap = 11,
      .unitCap = 16,
-     .footerCap = 17,
      .tracking = 0.12,
      .tabularDigits = true},
 
@@ -76,9 +68,7 @@ const Theme themes[kThemeCount] = {
      .numerals = &face_purisa,
      .labels = &face_purisa,
      .threshold = 0.45,
-     .labelCap = 11,
      .unitCap = 16,
-     .footerCap = 16,
      .tracking = 0.02,
      .tabularDigits = false},
 
@@ -87,9 +77,7 @@ const Theme themes[kThemeCount] = {
      .labels = &face_ubuntu_bold,
      // Heavy enough that a lower threshold clots the counters.
      .threshold = 0.60,
-     .labelCap = 10,
      .unitCap = 15,
-     .footerCap = 16,
      .tracking = 0.10,
      .tabularDigits = true},
 
@@ -98,9 +86,7 @@ const Theme themes[kThemeCount] = {
      // Arial Black's counters close at label size.
      .labels = &face_liberation_sans_bold,
      .threshold = 0.55,
-     .labelCap = 10,
      .unitCap = 15,
-     .footerCap = 16,
      .tracking = 0.10,
      .tabularDigits = true},
 };

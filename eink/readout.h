@@ -48,10 +48,8 @@ struct ValueSlot {
 };
 
 struct ReadoutFit {
-  ValueSlot slots[kEmphasisCount];
-  // The clock's face, which moves, unlike the other marks. Zero width if the
-  // clock is not the emphasized value.
-  Display::Rect clock;
+  Emphasis emphasis;
+  ValueSlot slots[kEmphasisCount];  // the large one first
 };
 
 // Depends only on the arguments, so it is good until the chrome is redrawn.
@@ -60,11 +58,11 @@ ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                        Emphasis emphasis);
 
 // Expects a blank screen, and draws in whichever ink mode that is in. Draws
-// nothing inside of the rectangles in `ReadoutFit`.
-void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
-                 const Display::Date& date);
+// nothing inside of any field.
+void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme,
+                 Emphasis emphasis, const Display::Date& date);
 
-// Clears each rectangle in `fit` and draws its value.
+// Clears each field and draws its value.
 void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                  const ReadoutFit& fit, const SensorReading& data);
 

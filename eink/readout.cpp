@@ -18,22 +18,27 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 constexpr unsigned gray[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK,
                              adafruit::EPD_BLACK};
 
-// Panel coordinates, 296x152. Sketches 05-08 in .scratch/layouts-small.
 constexpr int kMargin = 10;
 constexpr int kContentWidth = 296 - 2 * kMargin;
 
+// Where things go on the 296x152 panel. The sizes are weighed against one
+// another in .scratch/small-text.
 constexpr Display::Rect mark_box{.x = kMargin, .y = 4, .width = 34, .height = 34};
-constexpr int kLabelX = mark_box.x + mark_box.width + 8;
-constexpr int kLabelWidth = kMargin + kContentWidth - kLabelX;
+constexpr Display::Rect label_box{.x = 52, .y = 4, .width = 234, .height = 34};
 constexpr int kHeaderRuleY = 42;
-constexpr Display::Rect hero_box{.x = kMargin, .y = 46, .width = kContentWidth, .height = 74};
-constexpr int kFooterRuleY = 124;
-constexpr Display::Rect footer_box{.x = kMargin, .y = 128, .width = kContentWidth, .height = 20};
-constexpr int kFooterGap = 10;
+constexpr Display::Rect hero_box{.x = kMargin, .y = 46, .width = kContentWidth, .height = 70};
+constexpr int kFooterRuleY = 120;
+constexpr Display::Rect footer_box{.x = kMargin, .y = 124, .width = kContentWidth, .height = 24};
+
+// The label is as large as fits, but no taller than this, or the short ones
+// would dwarf the long ones.
+constexpr double kLabelCap = 17;
 
 // Between a value and its unit.
 constexpr int kUnitGap = 7;
 constexpr int kFooterUnitGap = 4;
+// At least this much between the footer's values.
+constexpr int kFooterGap = 12;
 // The footer's units, relative to its values.
 constexpr double kFooterUnitScale = 0.62;
 
@@ -260,35 +265,35 @@ ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emp
   return slot;
 }
 
-// Three values at one size, each in a cell as wide as it needs, plus an equal
-// share of what is left over.
+// The three values that are not `hero`, at the largest one size that fits all
+// of them, spread out to fill the footer.
 void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis hero,
                 ValueSlot* slots) {
   constexpr int count = kEmphasisCount - 1;
-  constexpr int available = footer_box.width - (count - 1) * kFooterGap;
+  for (std::size_t i = 0, column = 0; i < kEmphasisCount; ++i) {
+    if (Emphasis(i) != hero) {
+      slots[column++].what = Emphasis(i);
+    }
+  }
 
-  double size = size_for_cap(numerals, theme.footerCap, layout_for(theme));
-  Ink inks[count];
+  constexpr int available = footer_box.width - (count - 1) * kFooterGap;
+  double size = 2 * footer_box.height;  // too big
+  int value_widths[count];
   int widths[count];
   int total = 0;
-  for (int attempt = 0; attempt < 10; ++attempt) {
+  for (int attempt = 0; attempt < 12; ++attempt) {
     total = 0;
-    int tallest = 1;
-    for (std::size_t i = 0, column = 0; i < kEmphasisCount; ++i) {
-      const auto what = Emphasis(i);
-      if (what == hero) {
-        continue;
-      }
-      const int unit = unit_width(labels, what, size * kFooterUnitScale, theme);
-      slots[column].what = what;
-      inks[column] = field_ink(numerals, what, size, theme);
-      widths[column] = inks[column].width() + (unit ? unit + kFooterUnitGap : 0);
-      total += widths[column];
-      tallest = std::max(tallest, inks[column].height());
-      ++column;
+    int height = 1;
+    for (int i = 0; i < count; ++i) {
+      const Ink ink = field_ink(numerals, slots[i].what, size, theme);
+      const int unit = unit_width(labels, slots[i].what, size * kFooterUnitScale, theme);
+      value_widths[i] = ink.width();
+      widths[i] = ink.width() + (unit ? unit + kFooterUnitGap : 0);
+      total += widths[i];
+      height = std::max(height, ink.height());
     }
-    const double scale =
-        std::min(double(available) / std::max(total, 1), double(footer_box.height) / tallest);
+    const double scale = std::min(double(footer_box.height) / height,
+                                  double(available) / std::max(total, 1));
     if (scale >= 1) {
       break;
     }
@@ -296,19 +301,19 @@ void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphas
   }
 
   int x = footer_box.x;
-  for (int column = 0; column < count; ++column) {
-    ValueSlot& slot = slots[column];
-    const int slack = std::max(0, available - total) / count;
+  int slack = footer_box.width - total;
+  for (int i = 0; i < count; ++i) {
+    ValueSlot& slot = slots[i];
     slot.size = size;
     slot.unitSize = size * kFooterUnitScale;
-    slot.left = x + slack / 2;
+    slot.left = x;
     slot.middle = footer_box.y + footer_box.height / 2;
-    slot.unitLeft = slot.left + inks[column].width() + kFooterUnitGap;
-    slot.box = {.x = x,
-                .y = footer_box.y,
-                .width = widths[column] + slack,
-                .height = footer_box.height};
-    x += slot.box.width + kFooterGap;
+    slot.unitLeft = x + value_widths[i] + kFooterUnitGap;
+    slot.box = {.x = x, .y = footer_box.y, .width = widths[i], .height = footer_box.height};
+    if (const int gaps = count - 1 - i; gaps > 0) {
+      x += widths[i] + slack / gaps;
+      slack -= slack / gaps;
+    }
   }
 }
 
@@ -399,10 +404,10 @@ void clock_mark(adafruit::GFX& eink, const Display::Rect& box, const Display::Ti
   }
 }
 
-// ----------------------------------------------------------------- the header
+// ------------------------------------------------------------------ the label
 
 // The clock's label is the date: "10:47 PM" already says that it is the time.
-void header_text(Emphasis emphasis, const Display::Date& date, char* out, std::size_t size) {
+void label_text(Emphasis emphasis, const Display::Date& date, char* out, std::size_t size) {
   static constexpr const char* weekdays[] = {"SUNDAY",   "MONDAY", "TUESDAY", "WEDNESDAY",
                                              "THURSDAY", "FRIDAY", "SATURDAY"};
   static constexpr const char* months[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
@@ -411,8 +416,8 @@ void header_text(Emphasis emphasis, const Display::Date& date, char* out, std::s
                                                          "HUMIDITY", "TIME"};
   if (emphasis == Emphasis::Time && date.day_of_week >= 1 && date.day_of_week <= 7 &&
       date.month >= 1 && date.month <= 12) {
-    std::snprintf(out, size, "%s, %s %d", weekdays[date.day_of_week - 1], months[date.month - 1],
-                  int(date.day));
+    std::snprintf(out, size, "%s, %s %d", weekdays[date.day_of_week - 1],
+                  months[date.month - 1], int(date.day));
   } else {
     std::snprintf(out, size, "%s", labels[std::size_t(emphasis)]);
   }
@@ -455,16 +460,14 @@ SensorReading sensor_reading_of(const Display& display) {
 ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                        Emphasis emphasis) {
   ReadoutFit fit{};
+  fit.emphasis = emphasis;
   fit.slots[0] = fit_hero(numerals, labels, theme, emphasis);
   fit_footer(numerals, labels, theme, emphasis, fit.slots + 1);
-  if (emphasis == Emphasis::Time) {
-    fit.clock = mark_box;
-  }
   return fit;
 }
 
-void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
-                 const Display::Date& date) {
+void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme,
+                 Emphasis emphasis, const Display::Date& date) {
   switch (emphasis) {
     case Emphasis::Co2:
       co2_mark(eink, mark_box, adafruit::EPD_BLACK);
@@ -476,32 +479,32 @@ void draw_chrome(adafruit::EPD& eink, SFT_Font* labels, const Theme& theme, Emph
       humidity_mark(eink, mark_box, adafruit::EPD_BLACK);
       break;
     case Emphasis::Time:
-      break;  // `draw_fields` does it
-  }
-
-  char label[32];
-  header_text(emphasis, date, label, sizeof label);
-  const dithered_text::Layout layout = layout_for(theme);
-  double size = size_for_cap(labels, theme.labelCap, layout);
-  size *= std::min(1.0, kLabelWidth / tracked_width(labels, label, size, theme.tracking));
-  const Ink cap = measure(labels, "H", size, layout);
-  const int y = mark_box.y + mark_box.height / 2 - (cap.top + cap.bottom) / 2;
-  if (eink.getMode() == adafruit::THINKINK_MONO) {
-    draw_tracked(eink, labels, label, size, mono, theme.tracking, kLabelX, y, layout);
-  } else {
-    draw_tracked(eink, labels, label, size, gray, theme.tracking, kLabelX, y, layout);
+      break;  // its mark moves, so `draw_fields` does it
   }
 
   eink.drawFastHLine(kMargin, kHeaderRuleY, kContentWidth, adafruit::EPD_DARK);
   eink.drawFastHLine(kMargin, kFooterRuleY, kContentWidth, adafruit::EPD_DARK);
+
+  char label[32];
+  label_text(emphasis, date, label, sizeof label);
+  const dithered_text::Layout layout = layout_for(theme);
+  double size = size_for_cap(labels, kLabelCap, layout);
+  // The long ones are the likes of "WEDNESDAY, SEP 30".
+  size *= std::min(1.0, label_box.width / tracked_width(labels, label, size, theme.tracking));
+  const Ink cap = measure(labels, "H", size, layout);
+  const int y = label_box.y + label_box.height / 2 - (cap.top + cap.bottom) / 2;
+  if (eink.getMode() == adafruit::THINKINK_MONO) {
+    draw_tracked(eink, labels, label, size, mono, theme.tracking, label_box.x, y, layout);
+  } else {
+    draw_tracked(eink, labels, label, size, gray, theme.tracking, label_box.x, y, layout);
+  }
 }
 
 void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
                  const ReadoutFit& fit, const SensorReading& data) {
-  if (fit.clock.width > 0) {
-    eink.fillRect(fit.clock.x, fit.clock.y, fit.clock.width, fit.clock.height,
-                  adafruit::EPD_WHITE);
-    clock_mark(eink, fit.clock, data.time, adafruit::EPD_BLACK);
+  if (fit.emphasis == Emphasis::Time) {
+    eink.fillRect(mark_box.x, mark_box.y, mark_box.width, mark_box.height, adafruit::EPD_WHITE);
+    clock_mark(eink, mark_box, data.time, adafruit::EPD_BLACK);
   }
 
   const dithered_text::Layout number_layout = layout_for(theme, theme.tabularDigits);
