@@ -11,13 +11,18 @@ project(eink CXX C ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 23)
 
+# Trap on the far end of the stack. Set before pico_sdk_init(), because the
+# SDK's own sources are what read it.
+add_compile_definitions(PICO_USE_STACK_GUARDS=1)
+
 pico_sdk_init()
 
 if(TARGET tinyusb_common_base)
         set_target_properties(tinyusb_common_base PROPERTIES SYSTEM ON)
 endif()
 
-add_compile_options(-Wall -Werror -Wno-psabi)
+# The stack is 4 KB, so any single frame over 1 KB is worth a second look.
+add_compile_options(-Wall -Werror -Wno-psabi -Wframe-larger-than=1024)
 
 include(cmake/AddFont.cmake)
 
@@ -64,6 +69,11 @@ add_library(acetimec STATIC
 
 target_include_directories(acetimec SYSTEM PUBLIC
         ${CMAKE_CURRENT_LIST_DIR}/acetimec/src)
+
+# acetimec's atc_processor_create_abbreviation calls strncpy with the size of
+# the destination and then terminates the string by hand on the very next line.
+# That is correct, but -O3 makes the bound a constant and the warning fires.
+target_compile_options(acetimec PRIVATE -Wno-stringop-truncation)
 
 add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
 

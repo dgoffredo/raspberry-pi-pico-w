@@ -507,20 +507,22 @@ int main() {
   // The SHT30 and DS3132 share the other bus.
   init_i2c_bus(peripherals.sht30_ds3231_bus);
 
-  async_context_poll_t context = {};
+  // These are `static` to keep them off the 4 KB stack. It makes no difference
+  // to anybody outside of `main`.
+  static async_context_poll_t context = {};
   if (!async_context_poll_init_with_defaults(&context)) {
       std::printf("Failed to initialize async_context_poll_t\n");
       return 1;
   }
-  async_context_t *const ctx = &context.core;
+  static async_context_t *const ctx = &context.core;
 
-  Display display;
-  DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index)});
-  Timezone timezone;
-  SettingsStore store;
-  picoline::Console console(
+  static Display display;
+  static DS3231 clock({.instance = I2C_INSTANCE(peripherals.sht30_ds3231_bus.i2c_index)});
+  static Timezone timezone;
+  static SettingsStore store;
+  static picoline::Console console(
       {.prompt = "eink> ",
-       .on_command = [&](picoline::Console& console, std::string_view line) {
+       .on_command = [](picoline::Console& console, std::string_view line) {
          handle_command(ctx, console, clock, store, timezone, display, line);
        }});
 
@@ -561,7 +563,7 @@ int main() {
   }
   */
 
-  adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
+  static adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   picoro::run_event_loop(ctx,
     display_server(console, eink, display),
