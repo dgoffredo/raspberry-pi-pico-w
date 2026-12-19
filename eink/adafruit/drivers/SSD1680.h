@@ -75,8 +75,8 @@ class SSD1680 : public EPD {
   // changed, pushing every black and white pixel toward what it already should
   // be. That is what keeps the text crisp and clears the ghosts. Zero skips it.
   //
-  // It never touches pixels laid down by a grayscale refresh and not drawn over
-  // since: they have tones that this would push to black or white, and within
+  // It never touches the middle tones of a grayscale refresh, unless they have
+  // been drawn over since. It would push them to black or white, and within
   // twenty updates it does. See `anyProtected`.
   uint8_t settle_frames = 2;
 
@@ -108,7 +108,7 @@ class SSD1680 : public EPD {
   picoro::Coroutine<void> runPartialPass(PartialPass pass);
 
   // In mono, `buffer2` has nothing to show, and instead marks the pixels that
-  // still hold grayscale: `setInkMode` sets every bit, and drawing a pixel
+  // still hold a middle tone: `setInkMode` sets their bits, and drawing a pixel
   // clears its bit.
   bool anyProtected() const;
 

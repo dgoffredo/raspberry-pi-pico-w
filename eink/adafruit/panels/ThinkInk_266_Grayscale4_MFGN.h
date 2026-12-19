@@ -187,9 +187,10 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
   // mono encoding. Light comes out as ink and dark as paper, which is harmless
   // for as long as nothing is drawn over them.
   //
-  // It also marks every pixel as holding grayscale, for partial updates to
+  // It also marks the pixels that hold a middle tone, for partial updates to
   // leave alone until something is drawn there; see `SSD1680::anyProtected`.
   // So the switch to mono belongs after the grayscale refresh, not before.
+  // White and black are not marked. Left alone, white turns grainy.
   //
   // Going the other way `buffer2` is stale, so a grayscale picture has to
   // start from a cleared buffer.
@@ -249,11 +250,14 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     }
 
     if (blackInverted != was_inverted) {
+      if (mode == THINKINK_MONO) {
+        // The two buffers agree on white and on black, and differ on the rest.
+        for (uint32_t i = 0; i < buffer2_size; ++i) {
+          buffer2[i] ^= buffer1[i];
+        }
+      }
       for (uint32_t i = 0; i < buffer1_size; ++i) {
         buffer1[i] = ~buffer1[i];
-      }
-      if (mode == THINKINK_MONO) {
-        std::memset(buffer2, 0xFF, buffer2_size);
       }
     }
   }
