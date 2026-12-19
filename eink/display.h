@@ -2,6 +2,7 @@
 
 #include <fonts.h>
 #include <picoline.h>
+#include <theme.h>
 
 #include <adafruit/EPD.h>
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
@@ -10,6 +11,8 @@
 
 #include <picoro/broadcaster.h>
 #include <picoro/coroutine.h>
+
+#include <pico/async_context.h>
 
 #include <cstdint>
 #include <functional>
@@ -55,7 +58,16 @@ public:
         std::uint8_t display() const;
     } temperature;
     std::uint8_t humidity_percent;
-    const FontInfo* font;
+    // The local date. Zeroes until the clock has been read.
+    struct Date {
+        std::uint8_t month;
+        std::uint8_t day;
+        std::uint8_t day_of_week;  // 1 is Sunday
+        bool operator==(const Date&) const = default;
+    } date;
+    const Theme* theme;
+    Layout layout;
+    Emphasis emphasis;
     // Turn the picture 180 degrees, for reading the box upside down. The panel
     // has no orientation of its own; this is GFX rotation 2, applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
@@ -132,7 +144,12 @@ private:
 void set_partial_settle(std::uint8_t frames);
 std::uint8_t partial_settle();
 
+// How many partial updates before a full refresh clears up their ghosts.
+void set_partials_per_full(int partials);
+int partials_per_full();
+
 picoro::Coroutine<void> display_server(
+    async_context_t* ctx,
     picoline::Console& console,
     adafruit::ThinkInk_266_Grayscale4_MFGN& eink,
     Display& display);

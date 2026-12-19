@@ -26,7 +26,7 @@ add_compile_options(-Wall -Werror -Wno-psabi -Wframe-larger-than=1024)
 
 include(cmake/AddFont.cmake)
 
-set(FONT_TEXT " !0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+set(FONT_TEXT " !,0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 add_font(font_comic_sans_bold
         OUTPUT fonts/comic-sans-bold.inc
@@ -39,10 +39,10 @@ add_font(font_ubuntu_bold
         GLYPHS "${FONT_TEXT}"
         WEIGHT 700)
 
-# add_font(font_lato_regular
-#         OUTPUT fonts/lato-regular.inc
-#         SOURCE "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
-#        GLYPHS "${FONT_TEXT}")
+add_font(font_lato_regular
+        OUTPUT fonts/lato-regular.inc
+        SOURCE "/usr/share/fonts/truetype/lato/Lato-Regular.ttf"
+        GLYPHS "${FONT_TEXT}")
 
 add_font(font_lato_light
         OUTPUT fonts/lato-light.inc
@@ -57,6 +57,31 @@ add_font(font_purisa
 add_font(font_noto_serif_regular
         OUTPUT fonts/noto-serif-regular.inc
         SOURCE "/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf"
+        GLYPHS "${FONT_TEXT}")
+
+add_font(font_noto_serif_bold
+        OUTPUT fonts/noto-serif-bold.inc
+        SOURCE "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf"
+        GLYPHS "${FONT_TEXT}")
+
+add_font(font_liberation_sans_bold
+        OUTPUT fonts/liberation-sans-bold.inc
+        SOURCE "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+        GLYPHS "${FONT_TEXT}")
+
+add_font(font_ibm_plex_sans
+        OUTPUT fonts/ibm-plex-sans.inc
+        SOURCE "/usr/share/fonts/truetype/ibm-plex/IBMPlexSans-Regular.ttf"
+        GLYPHS "${FONT_TEXT}")
+
+add_font(font_ibm_plex_cond_bold
+        OUTPUT fonts/ibm-plex-cond-bold.inc
+        SOURCE "/usr/share/fonts/truetype/ibm-plex/IBMPlexSansCondensed-Bold.ttf"
+        GLYPHS "${FONT_TEXT}")
+
+add_font(font_arial_black
+        OUTPUT fonts/arial-black.inc
+        SOURCE "/usr/share/fonts/truetype/msttcorefonts/Arial_Black.ttf"
         GLYPHS "${FONT_TEXT}")
 
 file(GLOB ACETIMEC_SOURCES CONFIGURE_DEPENDS
@@ -75,10 +100,10 @@ target_include_directories(acetimec SYSTEM PUBLIC
 # That is correct, but -O3 makes the bound a constant and the warning fires.
 target_compile_options(acetimec PRIVATE -Wno-stringop-truncation)
 
-add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp readout.cpp settings.cpp theme.cpp timezone.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp settings.cpp timezone.cpp
+set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp readout.cpp settings.cpp theme.cpp timezone.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # add_executable(eink troubleshoot.cpp)
@@ -118,9 +143,14 @@ add_subdirectory(picoro)
 target_link_libraries(eink
         acetimec
         adafruit
+        font_arial_black
         font_comic_sans_bold
+        font_ibm_plex_cond_bold
+        font_ibm_plex_sans
         font_lato_light
-        # font_lato_regular
+        font_lato_regular
+        font_liberation_sans_bold
+        font_noto_serif_bold
         font_noto_serif_regular
         font_purisa
         font_ubuntu_bold

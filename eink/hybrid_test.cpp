@@ -124,10 +124,6 @@ picoro::Coroutine<void> hybrid_test(async_context_t* ctx, picoline::Console& con
                  int(partial_settle()));
   last_drawn = -1;
 
-  // Notifying the display server runs it right here, on top of whoever called.
-  // Get off of the console's command handler first, for the sake of the stack.
-  co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1));
-
   for (int n = 0; n <= partials; ++n) {
     display.setCustomMessage(count_message(n));
     const unsigned id = display.customMessageID();

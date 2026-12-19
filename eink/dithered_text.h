@@ -120,6 +120,32 @@ struct Layout {
     //                     darken/bolden (coverage is linear, not gamma'd).
     bool dither = true;
     double roundUpThreshold = 0.5; // only used when dither == false; in (0, 1)
+
+    // Give every '0'-'9' and kBlankDigit the widest digit's advance, so a
+    // numeral field's width does not depend on which digits are in it. True
+    // is what every caller wants, and what makes appendFixedWidthDigits()
+    // mean anything.
+    //
+    // False is for a face whose digits are too unequal to uniformise: Purisa
+    // runs 0.352 em ('1') to 0.772 em ('2'), so the rule pads the '1' by 119%
+    // and "1187" comes apart into "1 1 8 7". Set with their own advances it
+    // reads as itself again. A caller that turns this off owns the field
+    // itself -- measure the widest digit repeated, and right-align the value
+    // inside it, so that whatever follows the value still does not move.
+    // kBlankDigit then reserves nothing, since there is no slot to reserve.
+    bool tabularDigits = true;
+
+    // Lay the text out and report where every glyph lands, but do not
+    // rasterize it and do not call setPixel.
+    //
+    // This is not an optimization, it is a memory limit. libschrift rasterizes
+    // through a cell buffer of width * height * sizeof(Cell), and a numeral at
+    // the size a hero readout wants is nine thousand pixels -- so a caller
+    // that measures a field by rendering it into a no-op sink pays a
+    // seventy-kilobyte allocation for an answer it could have had from the
+    // glyph metrics alone. The bounding boxes are identical either way: they
+    // come from SFT_GMetrics, not from the coverage.
+    bool measureOnly = false;
 };
 
 namespace detail {
@@ -289,7 +315,7 @@ auto render(SFT_Font* font,
         // used below for every '0'-'9' and kBlankDigit instead of the
         // glyph's own advance -- see appendFixedWidthDigits().
         double digitAdvance = 0.0;
-        for (SFT_UChar d = U'0'; d <= U'9'; ++d) {
+        for (SFT_UChar d = U'0'; layout.tabularDigits && d <= U'9'; ++d) {
             SFT_Glyph dgid;
             SFT_GMetrics dgm{};
             if (sft_lookup(&sft, d, &dgid) >= 0 && dgid != 0 &&
@@ -303,12 +329,14 @@ auto render(SFT_Font* font,
 
         for (const char* p = line.text; *p != '\0'; /* advanced by decoder */) {
             const SFT_UChar cp = detail::nextCodepoint(p);
-            const bool curIsDigitSlot = cp == kBlankDigit || (cp >= U'0' && cp <= U'9');
+            const bool curIsDigitSlot =
+                layout.tabularDigits && (cp == kBlankDigit || (cp >= U'0' && cp <= U'9'));
 
             if (cp == kBlankDigit) {
-                // Draws nothing; just reserves a digit's width.
+                // Draws nothing; reserves a digit's width, or nothing at all
+                // when there are no uniform slots to reserve.
                 penX += digitAdvance;
-                prevIsDigitSlot = true;
+                prevIsDigitSlot = curIsDigitSlot;
                 continue;
             }
 
@@ -350,6 +378,20 @@ auto render(SFT_Font* font,
             if (gm.minWidth > 0 && gm.minHeight > 0) {
                 const int gw = gm.minWidth;
                 const int gh = gm.minHeight;
+
+                // Top-left corner of the glyph image on the canvas.
+                const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
+                const int y0 = static_cast<int>(std::lround(baseline + baselineDrop + gm.yOffset));
+
+                lineStats[i].boundingBoxes.push_back({.x=x0, .y=y0, .width=gw, .height=gh});
+
+                if (layout.measureOnly) {
+                    penX += curIsDigitSlot ? digitAdvance : gm.advanceWidth;
+                    prev = gid;
+                    prevIsDigitSlot = curIsDigitSlot;
+                    continue;
+                }
+
                 glyphBuf.assign(static_cast<std::size_t>(gw) * gh, 0);
 
                 SFT_Image img{};
@@ -357,15 +399,9 @@ auto render(SFT_Font* font,
                 img.width = gw;
                 img.height = gh;
 
-
                 if (sft_render(&sft, gid, img) < 0) {
                     continue; // glyph failed to render
                 }
-                // Top-left corner of the glyph image on the canvas.
-                const int x0 = static_cast<int>(std::lround(penX + gm.leftSideBearing));
-                const int y0 = static_cast<int>(std::lround(baseline + baselineDrop + gm.yOffset));
-
-                lineStats[i].boundingBoxes.push_back({.x=x0, .y=y0, .width=gw, .height=gh});
 
                 for (int gy = 0; gy < gh; ++gy) {
                     for (int gx = 0; gx < gw; ++gx) {

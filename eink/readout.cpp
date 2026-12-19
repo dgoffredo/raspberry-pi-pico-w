@@ -1,0 +1,565 @@
+#include <readout.h>
+
+#include <dithered_text.h>
+
+#include <adafruit/EPD.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <iterator>
+#include <numbers>
+
+namespace {
+
+using dithered_text::appendFixedWidthDigits;
+
+constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
+constexpr unsigned gray[] = {adafruit::EPD_WHITE, adafruit::EPD_LIGHT, adafruit::EPD_DARK,
+                             adafruit::EPD_BLACK};
+
+// Panel coordinates, 296x152. Sketches 05-08 in .scratch/layouts-small.
+constexpr int kMargin = 10;
+constexpr int kContentWidth = 296 - 2 * kMargin;
+
+constexpr Display::Rect mark_box{.x = kMargin, .y = 4, .width = 34, .height = 34};
+constexpr int kLabelX = mark_box.x + mark_box.width + 8;
+constexpr int kLabelWidth = kMargin + kContentWidth - kLabelX;
+constexpr int kHeaderRuleY = 42;
+constexpr Display::Rect hero_box{.x = kMargin, .y = 46, .width = kContentWidth, .height = 74};
+constexpr int kFooterRuleY = 124;
+constexpr Display::Rect footer_box{.x = kMargin, .y = 128, .width = kContentWidth, .height = 20};
+constexpr int kFooterGap = 10;
+
+// Between a value and its unit.
+constexpr int kUnitGap = 7;
+constexpr int kFooterUnitGap = 4;
+// The footer's units, relative to its values.
+constexpr double kFooterUnitScale = 0.62;
+
+// Slack on the fields of a face whose digits differ in width, where measuring
+// each digit repeated is only a close bound.
+constexpr int kProportionalPad = 2;
+
+// The bounding box of some text's ink, relative to its layout origin.
+struct Ink {
+  int left = 1 << 30, top = 1 << 30, right = -(1 << 30), bottom = -(1 << 30);
+  double baseline = 0;
+
+  bool empty() const { return left >= right || top >= bottom; }
+  int width() const { return empty() ? 0 : right - left; }
+  int height() const { return empty() ? 0 : bottom - top; }
+
+  void add(const Ink& other) {
+    left = std::min(left, other.left);
+    top = std::min(top, other.top);
+    right = std::max(right, other.right);
+    bottom = std::max(bottom, other.bottom);
+    baseline = other.baseline;
+  }
+};
+
+dithered_text::Layout layout_for(const Theme& theme, bool tabular = true) {
+  return {.marginX = 0,
+          .offsetY = 0,
+          .extraLeading = 0,
+          .dither = false,
+          .roundUpThreshold = theme.threshold,
+          .tabularDigits = tabular,
+          .measureOnly = false};
+}
+
+Ink measure(SFT_Font* font, const char* text, double size, dithered_text::Layout layout) {
+  layout.measureOnly = true;
+  const dithered_text::TextLine lines[] = {{text, size}};
+  Ink ink;
+  for (const auto& line :
+       dithered_text::render(font, 0, 0, lines, mono, [](int, int, unsigned) {}, layout)) {
+    ink.baseline = line.baselineY;
+    for (const auto& [x, y, width, height] : line.boundingBoxes) {
+      ink.left = std::min(ink.left, x);
+      ink.top = std::min(ink.top, y);
+      ink.right = std::max(ink.right, x + width);
+      ink.bottom = std::max(ink.bottom, y + height);
+    }
+  }
+  return ink;
+}
+
+template <std::size_t Levels>
+void draw_at(adafruit::GFX& eink, SFT_Font* font, const char* text, double size,
+             const unsigned (&palette)[Levels], int origin_x, int origin_y,
+             dithered_text::Layout layout) {
+  layout.marginX = origin_x;
+  layout.offsetY = origin_y;
+  const dithered_text::TextLine lines[] = {{text, size}};
+  dithered_text::render(font, eink.width(), eink.height(), lines, palette,
+                        [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
+                        layout);
+}
+
+double advance_of(SFT_Font* font, SFT_UChar codepoint, double size) {
+  SFT sft{};
+  sft.font = font;
+  sft.xScale = size;
+  sft.yScale = size;
+  sft.flags = SFT_DOWNWARD_Y;
+
+  SFT_Glyph glyph;
+  SFT_GMetrics metrics{};
+  if (sft_lookup(&sft, codepoint, &glyph) < 0 || glyph == 0 ||
+      sft_gmetrics(&sft, glyph, &metrics) < 0) {
+    return 0;
+  }
+  return metrics.advanceWidth;
+}
+
+// The em size whose capitals are `cap` pixels tall. Measured, because not every
+// font file says.
+double size_for_cap(SFT_Font* font, double cap, const dithered_text::Layout& layout) {
+  constexpr double reference = 100;
+  const Ink ink = measure(font, "H", reference, layout);
+  return ink.empty() ? cap : cap * reference / ink.height();
+}
+
+// ---------------------------------------------------------------- the values
+
+struct Field {
+  char value[16];
+  const char* unit;     // empty when the value says its own
+  const char* unitAlt;  // what else might be in the unit's place
+};
+
+// Readings too long for their field are capped, as `Temperature::display` does:
+// a partial update could not erase the extra digit.
+Field field_of(const SensorReading& data, Emphasis what) {
+  Field field{.value = {}, .unit = "", .unitAlt = ""};
+  char* const begin = field.value;
+  const char* const end = std::end(field.value);
+  char* p;
+
+  switch (what) {
+    case Emphasis::Co2:
+      p = appendFixedWidthDigits(begin, end - 1, unsigned(std::clamp<int>(data.co2_ppm, 0, 9999)), 4);
+      *p = '\0';
+      field.unit = field.unitAlt = "ppm";
+      break;
+    case Emphasis::Temperature:
+      p = appendFixedWidthDigits(begin, end, data.temperature.display(), 2);
+      std::snprintf(p, std::size_t(end - p), "°%c",
+                    data.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
+      break;
+    case Emphasis::Humidity:
+      p = appendFixedWidthDigits(begin, end, std::min<unsigned>(data.humidity_percent, 99), 2);
+      std::snprintf(p, std::size_t(end - p), "%%");
+      break;
+    case Emphasis::Time: {
+      p = appendFixedWidthDigits(begin, end, data.time.hour12, 2);
+      std::snprintf(p, std::size_t(end - p), ":%02d", int(data.time.minute));
+      const bool am = data.time.meridiem == Display::Time::Meridiem::AM;
+      field.unit = am ? "AM" : "PM";
+      field.unitAlt = am ? "PM" : "AM";
+      break;
+    }
+  }
+  return field;
+}
+
+// `text` with `digit` in every digit's place.
+void replace_digits(const char* text, char digit, char* out, std::size_t size) {
+  char* const end = out + size - 1;
+  while (*text != '\0') {
+    const char* const start = text;
+    const SFT_UChar cp = dithered_text::detail::nextCodepoint(text);
+    const bool is_digit = cp == dithered_text::kBlankDigit || (cp >= U'0' && cp <= U'9');
+    const std::size_t length = is_digit ? 1 : std::size_t(text - start);
+    if (length > std::size_t(end - out)) {
+      break;
+    }
+    std::memcpy(out, is_digit ? &digit : start, length);
+    out += length;
+  }
+  *out = '\0';
+}
+
+// Everywhere that this kind of value might put ink, whatever its digits and
+// whichever temperature unit.
+//
+// The widest digit alone is not enough: digits also differ in where their ink
+// starts, so a '1' could begin to the left of the '8' it was measured by, and
+// leave a stripe behind.
+Ink field_ink(SFT_Font* numerals, Emphasis what, double size, const Theme& theme) {
+  const dithered_text::Layout layout = layout_for(theme, theme.tabularDigits);
+  SensorReading probe{};
+  probe.co2_ppm = 8888;
+  probe.humidity_percent = 88;
+  probe.time.hour12 = 88;
+  probe.temperature.celsius = 35;  // two digits in either unit
+
+  Ink ink;
+  for (const auto unit :
+       {Display::Temperature::Unit::Celsius, Display::Temperature::Unit::Fahrenheit}) {
+    probe.temperature.unit = unit;
+    const Field field = field_of(probe, what);
+    for (char digit = '0'; digit <= '9'; ++digit) {
+      char text[sizeof field.value];
+      replace_digits(field.value, digit, text, sizeof text);
+      ink.add(measure(numerals, text, size, layout));
+    }
+    if (what != Emphasis::Temperature) {
+      break;
+    }
+  }
+  if (!theme.tabularDigits) {
+    ink.left -= kProportionalPad;
+    ink.right += kProportionalPad;
+  }
+  return ink;
+}
+
+// The width set aside for the unit, not counting the gap before it.
+int unit_width(SFT_Font* labels, Emphasis what, double size, const Theme& theme) {
+  const Field field = field_of({}, what);
+  if (field.unit[0] == '\0') {
+    return 0;
+  }
+  const dithered_text::Layout layout = layout_for(theme);
+  return std::max(measure(labels, field.unit, size, layout).width(),
+                  measure(labels, field.unitAlt, size, layout).width());
+}
+
+// ------------------------------------------------------------------ the fits
+
+ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis what) {
+  ValueSlot slot{};
+  slot.what = what;
+  slot.unitSize = size_for_cap(labels, theme.unitCap, layout_for(theme));
+  const int unit = unit_width(labels, what, slot.unitSize, theme);
+  const int extra = unit ? unit + kUnitGap : 0;
+
+  // Ink is only nearly proportional to the size, hence the repetition.
+  slot.size = hero_box.height;
+  Ink ink = field_ink(numerals, what, slot.size, theme);
+  for (int attempt = 0; attempt < 10 && !ink.empty(); ++attempt) {
+    const double scale = std::min(double(hero_box.width - extra) / ink.width(),
+                                  double(hero_box.height) / ink.height());
+    if (scale >= 1 && (scale < 1.02 || attempt > 4)) {
+      break;
+    }
+    slot.size *= scale >= 1 ? scale : scale * 0.995;
+    ink = field_ink(numerals, what, slot.size, theme);
+  }
+
+  slot.left = hero_box.x;
+  slot.middle = hero_box.y + hero_box.height / 2;
+  slot.unitLeft = slot.left + ink.width() + kUnitGap;
+  slot.box = {.x = slot.left,
+              .y = slot.middle - ink.height() / 2,
+              .width = ink.width() + extra,
+              .height = ink.height()};
+  return slot;
+}
+
+// Three values at one size, each in a cell as wide as it needs, plus an equal
+// share of what is left over.
+void fit_footer(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emphasis hero,
+                ValueSlot* slots) {
+  constexpr int count = kEmphasisCount - 1;
+  constexpr int available = footer_box.width - (count - 1) * kFooterGap;
+
+  double size = size_for_cap(numerals, theme.footerCap, layout_for(theme));
+  Ink inks[count];
+  int widths[count];
+  int total = 0;
+  for (int attempt = 0; attempt < 10; ++attempt) {
+    total = 0;
+    int tallest = 1;
+    for (std::size_t i = 0, column = 0; i < kEmphasisCount; ++i) {
+      const auto what = Emphasis(i);
+      if (what == hero) {
+        continue;
+      }
+      const int unit = unit_width(labels, what, size * kFooterUnitScale, theme);
+      slots[column].what = what;
+      inks[column] = field_ink(numerals, what, size, theme);
+      widths[column] = inks[column].width() + (unit ? unit + kFooterUnitGap : 0);
+      total += widths[column];
+      tallest = std::max(tallest, inks[column].height());
+      ++column;
+    }
+    const double scale =
+        std::min(double(available) / std::max(total, 1), double(footer_box.height) / tallest);
+    if (scale >= 1) {
+      break;
+    }
+    size *= scale * 0.995;
+  }
+
+  int x = footer_box.x;
+  for (int column = 0; column < count; ++column) {
+    ValueSlot& slot = slots[column];
+    const int slack = std::max(0, available - total) / count;
+    slot.size = size;
+    slot.unitSize = size * kFooterUnitScale;
+    slot.left = x + slack / 2;
+    slot.middle = footer_box.y + footer_box.height / 2;
+    slot.unitLeft = slot.left + inks[column].width() + kFooterUnitGap;
+    slot.box = {.x = x,
+                .y = footer_box.y,
+                .width = widths[column] + slack,
+                .height = footer_box.height};
+    x += slot.box.width + kFooterGap;
+  }
+}
+
+// ------------------------------------------------------------------ the marks
+//
+// Drawn rather than blitted, so that their strokes are as thick as this size
+// needs them to be.
+
+void ring(adafruit::GFX& eink, int cx, int cy, int r, int weight, unsigned color) {
+  const int inner = r - weight;
+  for (int y = -r; y <= r; ++y) {
+    for (int x = -r; x <= r; ++x) {
+      const int d = x * x + y * y;
+      if (d <= r * r + r / 2 && d > inner * inner + inner / 2) {
+        eink.drawPixel(cx + x, cy + y, color);
+      }
+    }
+  }
+}
+
+// O=C=O, with the oxygens hollow.
+void co2_mark(adafruit::GFX& eink, const Display::Rect& box, unsigned color) {
+  constexpr int r = 5, carbon = 3;
+  const int cy = box.y + box.height / 2;
+  const int left = box.x + r, right = box.x + box.width - 1 - r;
+  const int middle = (left + right) / 2;
+  for (const int y : {cy - 3, cy + 2}) {
+    eink.fillRect(left + r - 1, y, right - left - 2 * r + 3, 2, color);
+  }
+  eink.fillCircle(middle, cy, carbon + 1, adafruit::EPD_WHITE);
+  eink.fillCircle(middle, cy, carbon, color);
+  ring(eink, left, cy, r, 2, color);
+  ring(eink, right, cy, r, 2, color);
+}
+
+// A thermometer, with graduations so that it does not read as an exclamation
+// mark.
+void temperature_mark(adafruit::GFX& eink, const Display::Rect& box, unsigned color) {
+  constexpr int bulb = 6, stem = 4, weight = 2;
+  const int cx = box.x + box.width / 2;
+  const int top = box.y + 2;
+  const int bulb_y = box.y + box.height - bulb - 1;
+  const int height = bulb_y - top;
+  eink.fillRoundRect(cx - stem, top, 2 * stem + 1, height, stem, color);
+  eink.fillRoundRect(cx - stem + weight, top + weight, 2 * (stem - weight) + 1, height,
+                     stem - weight, adafruit::EPD_WHITE);
+  eink.fillCircle(cx, bulb_y, bulb, color);
+  eink.fillRect(cx - 1, top + height * 2 / 5, 3, height * 3 / 5, color);
+  for (int i = 0; i < 3; ++i) {
+    eink.fillRect(cx + stem + 3, top + 3 + i * 6, 5, 2, color);
+  }
+}
+
+// A droplet inside of a gauge. A bare droplet would read as a chance of rain.
+void humidity_mark(adafruit::GFX& eink, const Display::Rect& box, unsigned color) {
+  const int r = box.width / 2 - 1;
+  const int cx = box.x + box.width / 2;
+  const int cy = box.y + box.height / 2;
+  ring(eink, cx, cy, r, 2, color);
+  constexpr int drop = 6;
+  const int drop_y = cy + 3;
+  const int tip_y = cy - 10;
+  eink.fillCircle(cx, drop_y, drop, color);
+  for (int y = tip_y; y < drop_y; ++y) {
+    const int half = (y - tip_y) * drop / (drop_y - tip_y);
+    eink.fillRect(cx - half, y, 2 * half + 1, 1, color);
+  }
+}
+
+// The only mark that moves, and so the only one that is a field.
+void clock_mark(adafruit::GFX& eink, const Display::Rect& box, const Display::Time& time,
+                unsigned color) {
+  const int r = box.width / 2 - 1;
+  const int cx = box.x + box.width / 2;
+  const int cy = box.y + box.height / 2;
+  ring(eink, cx, cy, r, 2, color);
+
+  // The hour hand creeps, so that it isn't still at 10 when it is 10:59.
+  const double hour = (time.hour12 % 12 + time.minute / 60.0) / 12;
+  const double minute = time.minute / 60.0;
+  const struct { double turn, length; } hands[] = {{hour, 0.5}, {minute, 0.75}};
+  for (const auto& [turn, length] : hands) {
+    const double angle = (turn - 0.25) * 2 * std::numbers::pi;
+    for (int i = 0; i <= int(length * r); ++i) {
+      eink.fillRect(cx + int(std::lround(std::cos(angle) * i)),
+                    cy + int(std::lround(std::sin(angle) * i)), 2, 2, color);
+    }
+  }
+}
+
+// ----------------------------------------------------------------- the header
+
+// The clock's label is the date: "10:47 PM" already says that it is the time.
+void header_text(Emphasis emphasis, const Display::Date& date, char* out, std::size_t size) {
+  static constexpr const char* weekdays[] = {"SUNDAY",   "MONDAY", "TUESDAY", "WEDNESDAY",
+                                             "THURSDAY", "FRIDAY", "SATURDAY"};
+  static constexpr const char* months[] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+                                           "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+  static constexpr const char* labels[kEmphasisCount] = {"CARBON DIOXIDE", "TEMPERATURE",
+                                                         "HUMIDITY", "TIME"};
+  if (emphasis == Emphasis::Time && date.day_of_week >= 1 && date.day_of_week <= 7 &&
+      date.month >= 1 && date.month <= 12) {
+    std::snprintf(out, size, "%s, %s %d", weekdays[date.day_of_week - 1], months[date.month - 1],
+                  int(date.day));
+  } else {
+    std::snprintf(out, size, "%s", labels[std::size_t(emphasis)]);
+  }
+}
+
+double tracked_width(SFT_Font* font, const char* text, double size, double tracking) {
+  double total = 0;
+  while (*text != '\0') {
+    total += advance_of(font, dithered_text::detail::nextCodepoint(text), size) + size * tracking;
+  }
+  return total;
+}
+
+// Letterspaced, which `dithered_text::render` cannot do, so one character at a
+// time. They share an origin, and so a baseline.
+void draw_tracked(adafruit::GFX& eink, SFT_Font* font, const char* text, double size,
+                  double tracking, int x, int origin_y, const dithered_text::Layout& layout) {
+  double pen = x;
+  while (*text != '\0') {
+    const char* const start = text;
+    const SFT_UChar cp = dithered_text::detail::nextCodepoint(text);
+    char one[5] = {};
+    std::memcpy(one, start, std::min(std::size_t(text - start), sizeof one - 1));
+    draw_at(eink, font, one, size, gray, int(std::lround(pen)), origin_y, layout);
+    pen += advance_of(font, cp, size) + size * tracking;
+  }
+}
+
+}  // namespace
+
+SensorReading sensor_reading_of(const Display& display) {
+  return {.time = display.time,
+          .co2_ppm = display.co2_ppm,
+          .temperature = display.temperature,
+          .humidity_percent = display.humidity_percent,
+          .date = display.date};
+}
+
+ReadoutFit readout_fit(SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
+                       Emphasis emphasis) {
+  ReadoutFit fit{};
+  fit.slots[0] = fit_hero(numerals, labels, theme, emphasis);
+  fit_footer(numerals, labels, theme, emphasis, fit.slots + 1);
+  if (emphasis == Emphasis::Time) {
+    fit.clock = mark_box;
+  }
+  return fit;
+}
+
+void draw_chrome(adafruit::GFX& eink, SFT_Font* labels, const Theme& theme, Emphasis emphasis,
+                 const Display::Date& date) {
+  switch (emphasis) {
+    case Emphasis::Co2:
+      co2_mark(eink, mark_box, adafruit::EPD_BLACK);
+      break;
+    case Emphasis::Temperature:
+      temperature_mark(eink, mark_box, adafruit::EPD_BLACK);
+      break;
+    case Emphasis::Humidity:
+      humidity_mark(eink, mark_box, adafruit::EPD_BLACK);
+      break;
+    case Emphasis::Time:
+      break;  // `draw_fields` does it
+  }
+
+  char label[32];
+  header_text(emphasis, date, label, sizeof label);
+  const dithered_text::Layout layout = layout_for(theme);
+  double size = size_for_cap(labels, theme.labelCap, layout);
+  size *= std::min(1.0, kLabelWidth / tracked_width(labels, label, size, theme.tracking));
+  const Ink cap = measure(labels, "H", size, layout);
+  draw_tracked(eink, labels, label, size, theme.tracking, kLabelX,
+               mark_box.y + mark_box.height / 2 - (cap.top + cap.bottom) / 2, layout);
+
+  eink.drawFastHLine(kMargin, kHeaderRuleY, kContentWidth, adafruit::EPD_DARK);
+  eink.drawFastHLine(kMargin, kFooterRuleY, kContentWidth, adafruit::EPD_DARK);
+}
+
+void draw_fields(adafruit::GFX& eink, SFT_Font* numerals, SFT_Font* labels, const Theme& theme,
+                 const ReadoutFit& fit, const SensorReading& data) {
+  if (fit.clock.width > 0) {
+    eink.fillRect(fit.clock.x, fit.clock.y, fit.clock.width, fit.clock.height,
+                  adafruit::EPD_WHITE);
+    clock_mark(eink, fit.clock, data.time, adafruit::EPD_BLACK);
+  }
+
+  const dithered_text::Layout number_layout = layout_for(theme, theme.tabularDigits);
+  const dithered_text::Layout label_layout = layout_for(theme);
+  for (const ValueSlot& slot : fit.slots) {
+    const Field field = field_of(data, slot.what);
+    const Ink widest = field_ink(numerals, slot.what, slot.size, theme);
+
+    eink.fillRect(slot.box.x, slot.box.y, slot.box.width, slot.box.height, adafruit::EPD_WHITE);
+
+    // Digits of unequal width leave the value narrower than its field. Give it
+    // the right side, next to its unit.
+    const int x = theme.tabularDigits
+                      ? slot.left - widest.left
+                      : slot.left + widest.width() - kProportionalPad -
+                            measure(numerals, field.value, slot.size, number_layout).right;
+    const int top = slot.middle - widest.height() / 2;
+    draw_at(eink, numerals, field.value, slot.size, mono, x, top - widest.top, number_layout);
+
+    if (field.unit[0] != '\0') {
+      const Ink unit = measure(labels, field.unit, slot.unitSize, label_layout);
+      draw_at(eink, labels, field.unit, slot.unitSize, mono, slot.unitLeft - unit.left,
+              top + widest.height() - unit.bottom, label_layout);
+    }
+  }
+}
+
+void draw_lines(adafruit::GFX& eink, SFT_Font* font, const FontInfo& font_info,
+                const SensorReading& data) {
+  char co2[32];
+  char* p = appendFixedWidthDigits(co2, std::end(co2), unsigned(data.co2_ppm), 4);
+  std::snprintf(p, std::size_t(std::end(co2) - p), " ppm CO₂");
+
+  char temperature_and_time[32];
+  char* const end = std::end(temperature_and_time);
+  p = appendFixedWidthDigits(temperature_and_time, end, data.temperature.display(), 2);
+  p += std::snprintf(p, std::size_t(end - p), "°%c ",
+                     data.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
+  p = appendFixedWidthDigits(p, end, data.time.hour12, 2);
+  std::snprintf(p, std::size_t(end - p), ":%02d %s", int(data.time.minute),
+                data.time.meridiem == Display::Time::Meridiem::AM ? "AM" : "PM");
+
+  char humidity[32];
+  p = appendFixedWidthDigits(humidity, std::end(humidity), data.humidity_percent, 2);
+  std::snprintf(p, std::size_t(std::end(humidity) - p), "%% Humidity");
+
+  const dithered_text::TextLine lines[] = {
+      {co2, font_info.size},
+      {temperature_and_time, font_info.size},
+      {humidity, font_info.size},
+  };
+  const dithered_text::Layout layout{
+      .marginX = font_info.marginX,
+      .offsetY = font_info.offsetY,
+      .extraLeading = font_info.extraLeading,
+      .dither = false,
+      .roundUpThreshold = font_info.roundUpThreshold,
+      .tabularDigits = true,
+      .measureOnly = false,
+  };
+  dithered_text::render(font, eink.width(), eink.height(), lines, mono,
+                        [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); },
+                        layout);
+}

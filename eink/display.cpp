@@ -1,22 +1,22 @@
 #include <display.h>
-#include <dithered_text.h>
+#include <readout.h>
 
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
 #include <libschrift/schrift.h>
 
+#include <picoro/sleep.h>
+
 #include <pico/cyw43_arch.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <utility>
 
 namespace {
 
-constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
-
-constexpr int kPartialsPerFull = 20;
+int max_partials = 20;
 
 std::uint8_t settle_frames = 2;
 
@@ -32,51 +32,6 @@ picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
     Display::PanelGuard guard(display);
 
     co_return co_await inner;
-}
-
-void drawReadout(adafruit::ThinkInk_266_Grayscale4_MFGN& eink, SFT_Font* font,
-                 const FontInfo& font_info, const Display::Time& time, short co2_ppm,
-                 const Display::Temperature& temperature,
-                 std::uint8_t humidity_percent) {
-  using dithered_text::appendFixedWidthDigits;
-
-  char co2[32];
-  char* p = appendFixedWidthDigits(co2, co2 + sizeof co2, unsigned(co2_ppm), 4);
-  p += std::snprintf(p, co2 + sizeof co2 - p, " ppm CO₂");
-
-  char temp_and_time[32];
-  p = appendFixedWidthDigits(temp_and_time, temp_and_time + sizeof temp_and_time,
-                             temperature.display(), 2);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, "°%c ",
-                     temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F');
-  p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, time.hour12, 2);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, ":");
-  p = appendFixedWidthDigits(p, temp_and_time + sizeof temp_and_time, time.minute, 2,
-                             /*zeroFill=*/true);
-  p += std::snprintf(p, temp_and_time + sizeof temp_and_time - p, " %s",
-                     time.meridiem == Display::Time::Meridiem::AM ? "AM" : "PM");
-
-  char humid[32];
-  p = appendFixedWidthDigits(humid, humid + sizeof humid, humidity_percent, 2);
-  p += std::snprintf(p, humid + sizeof humid - p, "%% Humidity");
-
-  const dithered_text::TextLine lines[] = {
-      {co2, font_info.size},
-      {temp_and_time, font_info.size},
-      {humid, font_info.size},
-  };
-  const dithered_text::Layout layout{
-      .marginX = font_info.marginX,
-      .offsetY = font_info.offsetY,
-      .extraLeading = font_info.extraLeading,
-      .dither = false,
-      .roundUpThreshold = font_info.roundUpThreshold,
-  };
-
-  eink.clearBuffer();
-  dithered_text::render(
-      font, eink.width(), eink.height(), lines, mono,
-      [&](int x, int y, unsigned color) { eink.drawPixel(x, y, color); }, layout);
 }
 
 }  // namespace
@@ -101,7 +56,10 @@ Display::Display() {
     temperature.celsius = 24.44;
     temperature.unit = Temperature::Unit::Fahrenheit;
     humidity_percent = 48;
-    font = nullptr;
+    date = {};
+    theme = themes;
+    layout = Layout::Header;
+    emphasis = Emphasis::Co2;
     upside_down = false;
     custom_message_id = 0;
     full_refresh_id = 0;
@@ -194,13 +152,17 @@ Display::PanelGuard::~PanelGuard() {
 void set_partial_settle(std::uint8_t frames) { settle_frames = frames; }
 std::uint8_t partial_settle() { return settle_frames; }
 
-picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
-  const FontInfo* font_info = nullptr;
-  SFT_Font* font = nullptr;
-  Display::Time time = {};
-  short co2_ppm = 0;
-  Display::Temperature temperature = {};
-  std::uint8_t humidity_percent = 0;
+void set_partials_per_full(int partials) { max_partials = partials; }
+int partials_per_full() { return max_partials; }
+
+picoro::Coroutine<void> display_server(async_context_t* ctx, picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
+  const Theme* theme = nullptr;
+  SFT_Font* numerals = nullptr;
+  SFT_Font* labels = nullptr;  // often the same as `numerals`
+  Layout layout = {};
+  Emphasis emphasis = {};
+  ReadoutFit fit = {};
+  SensorReading shown = {};
 
   bool full_redraw_pending = true;
   int partials_since_full = 0;
@@ -212,6 +174,10 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
   co_await withPanel(display, eink.begin(adafruit::THINKINK_MONO));
 
   for (;; co_await display.waitForUpdate()) {
+    // `notifyOfUpdate` resumes us on top of whoever called it, and drawing
+    // text takes most of the stack. Start over from the event loop.
+    co_await picoro::sleep_for(ctx, std::chrono::milliseconds(1));
+
     // Flipping moves every pixel, so the next update has to be a full refresh
     // rather than a partial one -- a partial over an inverted image ghosts the
     // old picture badly.
@@ -225,20 +191,21 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
 
     eink.settle_frames = settle_frames;
 
-    const FontInfo* const wanted = display.font ? display.font : fonts;
-    bool font_changed = false;
-    if (wanted != font_info) {
-      if (font) {
-        sft_freefont(font);
-        font = nullptr;
+    const bool theme_changed = theme != display.theme;
+    if (theme_changed) {
+      theme = display.theme;
+      if (labels != numerals) {
+        sft_freefont(labels);
       }
-      font = sft_loadmem(wanted->ttf.data(), wanted->ttf.size());
-      if (font == nullptr) {
+      sft_freefont(numerals);
+      numerals = sft_loadmem(theme->numerals->ttf.data(), theme->numerals->ttf.size());
+      labels = theme->labels == theme->numerals
+                   ? numerals
+                   : sft_loadmem(theme->labels->ttf.data(), theme->labels->ttf.size());
+      if (numerals == nullptr || labels == nullptr) {
         console.printf("truetype: failed to load embedded font\n");
         co_return;
       }
-      font_info = wanted;
-      font_changed = true;
     }
 
     const bool custom_changed = custom_message_id != display.customMessageID();
@@ -251,8 +218,8 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     }
 
     if (display.customMessage()) {
-      if (custom_changed || font_changed || refresh_requested || rotation_changed) {
-        Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
+      if (custom_changed || theme_changed || refresh_requested || rotation_changed) {
+        Display::Refresh refresh = display.customMessage()(eink, *theme->numerals, numerals);
         const bool grayscale = eink.getMode() != adafruit::THINKINK_MONO;
         if (rotation_changed || grayscale) {
           refresh = Display::Refresh::full;
@@ -274,33 +241,57 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       continue;
     }
 
+    const SensorReading latest = sensor_reading_of(display);
     const bool data_changed =
-        time.hour12 != display.time.hour12 ||
-        time.minute != display.time.minute ||
-        time.meridiem != display.time.meridiem ||
-        co2_ppm != display.co2_ppm ||
-        temperature.display() != display.temperature.display() ||
-        temperature.unit != display.temperature.unit ||
-        humidity_percent != display.humidity_percent;
+        shown.time.hour12 != latest.time.hour12 ||
+        shown.time.minute != latest.time.minute ||
+        shown.time.meridiem != latest.time.meridiem ||
+        shown.co2_ppm != latest.co2_ppm ||
+        shown.temperature.display() != latest.temperature.display() ||
+        shown.temperature.unit != latest.temperature.unit ||
+        shown.humidity_percent != latest.humidity_percent;
 
-    if (data_changed || font_changed || full_redraw_pending) {
-      time = display.time;
-      co2_ppm = display.co2_ppm;
-      temperature = display.temperature;
-      humidity_percent = display.humidity_percent;
+    // Whether something has changed that a partial update cannot draw.
+    const bool chrome_changed =
+        layout != display.layout ||
+        (display.layout == Layout::Header &&
+         (emphasis != display.emphasis ||
+          (display.emphasis == Emphasis::Time && shown.date != latest.date)));
 
-      drawReadout(eink, font, *font_info, time, co2_ppm, temperature, humidity_percent);
+    if (!data_changed && !chrome_changed && !theme_changed && !full_redraw_pending) {
+      continue;
+    }
 
-      if (font_changed || full_redraw_pending ||
-          partials_since_full >= kPartialsPerFull) {
-        co_await withPanel(display, eink.display(true));
-        eink.snapshotDisplayed();
-        partials_since_full = 0;
-        full_redraw_pending = false;
-      } else {
-        co_await withPanel(display, eink.displayPartial(true));
-        ++partials_since_full;
+    const bool full = chrome_changed || theme_changed || full_redraw_pending ||
+                      partials_since_full >= max_partials;
+    shown = latest;
+    layout = display.layout;
+    emphasis = display.emphasis;
+
+    if (layout == Layout::Lines) {
+      eink.clearBuffer();
+      draw_lines(eink, numerals, *theme->numerals, shown);
+    } else {
+      if (full) {
+        // The mode has to stay put until after the refresh.
+        eink.setInkMode(adafruit::THINKINK_GRAYSCALE4);
+        eink.clearBuffer();
+        fit = readout_fit(numerals, labels, *theme, emphasis);
+        draw_chrome(eink, labels, *theme, emphasis, shown.date);
       }
+      draw_fields(eink, numerals, labels, *theme, fit, shown);
+    }
+
+    if (full) {
+      co_await withPanel(display, eink.display(true));
+      // Before taking the baseline, which has to be in mono's terms.
+      eink.setInkMode(adafruit::THINKINK_MONO);
+      eink.snapshotDisplayed();
+      partials_since_full = 0;
+      full_redraw_pending = false;
+    } else {
+      co_await withPanel(display, eink.displayPartial(true));
+      ++partials_since_full;
     }
   }
 }

@@ -58,8 +58,9 @@ void gather_settings(const Timezone& timezone, const Display& display, Settings*
   settings->temperature_unit =
       display.temperature.unit == Display::Temperature::Unit::Celsius ? 'C' : 'F';
   settings->upside_down = display.upside_down;
-  std::snprintf(settings->font, sizeof settings->font, "%s",
-                (display.font ? display.font : fonts)->name);
+  settings->emphasis = char('0' + int(display.emphasis));
+  settings->layout = char('0' + int(display.layout));
+  std::snprintf(settings->font, sizeof settings->font, "%s", display.theme->name);
   std::snprintf(settings->time_zone, sizeof settings->time_zone, "%s", timezone.zoneName());
 }
 
@@ -72,10 +73,17 @@ void apply_settings(const Settings& settings, Timezone& timezone, Display& displ
 
   display.upside_down = settings.upside_down;
 
+  if (const int i = settings.emphasis - '0'; i >= 0 && i < int(kEmphasisCount)) {
+    display.emphasis = Emphasis(i);
+  }
+  if (const int i = settings.layout - '0'; i >= 0 && i < int(kLayoutCount)) {
+    display.layout = Layout(i);
+  }
+
   if (settings.font[0]) {
-    for (const FontInfo& font : fonts) {
-      if (std::strcmp(font.name, settings.font) == 0) {
-        display.font = &font;
+    for (const Theme& theme : themes) {
+      if (std::strcmp(theme.name, settings.font) == 0) {
+        display.theme = &theme;
         break;
       }
     }
@@ -101,17 +109,17 @@ void save_settings(picoline::Console& console, SettingsStore& store, const Timez
 }
 
 picoro::Coroutine<void> font_demo(async_context_t* ctx, Display& display) {
-  const std::size_t start = display.font ? std::size_t(display.font - fonts) : 0;
+  const std::size_t start = std::size_t(display.theme - themes);
   auto i = start;
   do {
-    display.font = fonts + i;
+    display.theme = themes + i;
     display.setCustomMessage(font_name_message);
     display.notifyOfUpdate();
     co_await picoro::sleep_for(ctx, std::chrono::seconds(3));
-    i = (i + 1) % std::size(fonts);
+    i = (i + 1) % kThemeCount;
   } while (i != start);
 
-  display.font = fonts + start;
+  display.theme = themes + start;
   display.clearCustomMessage();
   display.notifyOfUpdate();
 }
@@ -165,9 +173,8 @@ picoro::Coroutine<void> monitor_font_button(async_context_t* ctx, picoline::Cons
   Button button({.ctx = ctx, .gpio_pin = peripherals.font_button_gpio});
   for (;;) {
     co_await button;
-    const std::size_t current = display.font ? std::size_t(display.font - fonts) : 0;
-    display.font = fonts + (current + 1) % std::size(fonts);
-    console.printf("font: %s (%d bytes)\n", display.font->name, int(display.font->ttf.size()));
+    display.theme = themes + (std::size_t(display.theme - themes) + 1) % kThemeCount;
+    console.printf("font: %s\n", display.theme->name);
 
     display.setCustomMessage(font_name_message);
     display.notifyOfUpdate();
@@ -258,10 +265,18 @@ void print_help(picoline::Console& console) {
     "show font\n"
     "show fonts             list the supported fonts by number\n"
     "set font <number>      set the current font by number\n"
+    "show layout\n"
+    "set layout <header|lines>  one big value, or three equal lines\n"
+    "show emphasis\n"
+    "set emphasis <co2|temperature|humidity|time>  which value is the big one\n"
+    "cycle emphasis\n"
+    "set unit <C|F>         same as pressing the temperature unit button\n"
     "show sensor log\n"
     "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
+    "show partials\n"
+    "set partials <n>       partial updates before a full refresh, 0 to 999\n"
     "show partial settle\n"
     "set partial settle <n>  frames spent crisping up text after a partial update, 0 to 30\n"
     "test hybrid [n]        n partial updates (default 100) over a grayscale picture\n"
@@ -279,6 +294,8 @@ void print_settings(picoline::Console& console, SettingsStore& store, Timezone& 
   console.printf("font          %s\n", settings.font);
   console.printf("time zone     %s\n", settings.time_zone);
   console.printf("unit          %c\n", settings.temperature_unit);
+  console.printf("layout        %s\n", layout_name(display.layout));
+  console.printf("emphasis      %s\n", emphasis_name(display.emphasis));
   console.printf("rotation      %d\n", settings.upside_down ? 180 : 0);
   if (store.slot() < 0) {
     console.printf("stored in     nothing stored yet\n");
@@ -291,6 +308,9 @@ void show_local_time(Timezone& timezone, Display& display, const DS3231::Datetim
   DS3231::Datetime local;
   if (timezone.localize(utc, &local)) {
     display.time = to_12_hour(local);
+    display.date = {.month = std::uint8_t(local.month),
+                    .day = std::uint8_t(local.day),
+                    .day_of_week = std::uint8_t(local.day_of_week)};
     display.notifyOfUpdate();
   }
 }
@@ -315,6 +335,9 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_font = "set font ";
   constexpr std::string_view set_rotation = "set rotation ";
   constexpr std::string_view set_sensor_log = "set sensor log ";
+  constexpr std::string_view set_layout = "set layout ";
+  constexpr std::string_view set_emphasis = "set emphasis ";
+  constexpr std::string_view set_partials = "set partials ";
   constexpr std::string_view set_settle = "set partial settle ";
   constexpr std::string_view test_hybrid = "test hybrid ";
 
@@ -369,8 +392,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   } else if (line == "font demo") {
     font_demo(ctx, display).detach();
   } else if (line == "show font" || line == "show fonts") {
-    for (std::size_t i = 0; i < std::size(fonts); ++i) {
-      console.printf("%d %s %s\n", int(i), (fonts + i == display.font ? "(current)" : "         "), fonts[i].name);
+    for (std::size_t i = 0; i < kThemeCount; ++i) {
+      console.printf("%d %s %s\n", int(i), (themes + i == display.theme ? "(current)" : "         "), themes[i].name);
     }
   } else if (line.starts_with(set_font)) {
     const auto suffix = line.substr(set_font.size());
@@ -381,11 +404,11 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       console.printf("Invalid font number: %.*s\n", int(suffix.size()), suffix.data());
       return;
     }
-    if (i >= std::size(fonts)) {
+    if (i >= kThemeCount) {
       console.printf("Font number (%d) out of range. See \"show fonts\".\n", int(i));
       return;
     }
-    display.font = fonts + i;
+    display.theme = themes + i;
     display.notifyOfUpdate();
     save_settings(console, store, timezone, display);
   } else if (line == "show sensor log") {
@@ -401,6 +424,43 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       return;
     }
     console.printf("%s\n", sensor_log_enabled ? "on" : "off");
+  } else if (line == "show layout") {
+    console.printf("%s\n", layout_name(display.layout));
+  } else if (line.starts_with(set_layout)) {
+    if (!parse_layout(line.substr(set_layout.size()), &display.layout)) {
+      console.printf("expected header or lines\n");
+      return;
+    }
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show emphasis") {
+    console.printf("%s\n", emphasis_name(display.emphasis));
+  } else if (line == "cycle emphasis" || line.starts_with(set_emphasis)) {
+    if (line == "cycle emphasis") {
+      display.emphasis = Emphasis((int(display.emphasis) + 1) % int(kEmphasisCount));
+      console.printf("%s\n", emphasis_name(display.emphasis));
+    } else if (!parse_emphasis(line.substr(set_emphasis.size()), &display.emphasis)) {
+      console.printf("expected co2, temperature, humidity, or time\n");
+      return;
+    }
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "set unit C" || line == "set unit F") {
+    display.temperature.unit = line.back() == 'C' ? Display::Temperature::Unit::Celsius
+                                                  : Display::Temperature::Unit::Fahrenheit;
+    display.notifyOfUpdate();
+    save_settings(console, store, timezone, display);
+  } else if (line == "show partials") {
+    console.printf("%d\n", partials_per_full());
+  } else if (line.starts_with(set_partials)) {
+    std::ispanstream stream(line.substr(set_partials.size()));
+    int partials;
+    if (!(stream >> partials) || partials < 0 || partials > 999) {
+      console.printf("expected a count from 0 to 999\n");
+      return;
+    }
+    set_partials_per_full(partials);
+    console.printf("%d\n", partials_per_full());
   } else if (line == "show partial settle") {
     console.printf("%d\n", int(partial_settle()));
   } else if (line.starts_with(set_settle)) {
@@ -626,7 +686,7 @@ int main() {
   static adafruit::ThinkInk_266_Grayscale4_MFGN eink{ctx, peripherals.display};
 
   picoro::run_event_loop(ctx,
-    display_server(console, eink, display),
+    display_server(ctx, console, eink, display),
     monitor_clock(ctx, console, clock, timezone, display),
     monitor_sensors(ctx, console, display),
     monitor_temperature_unit_button(ctx, console, store, timezone, display),
