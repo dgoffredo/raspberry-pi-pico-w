@@ -18,6 +18,8 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 constexpr int kPartialsPerFull = 20;
 
+bool nudge_held_pixels = true;
+
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)
 {
@@ -189,6 +191,9 @@ Display::PanelGuard::~PanelGuard() {
     display.panel_idle_broadcaster.publish(Void{});
 }
 
+void set_partial_nudge(bool nudge) { nudge_held_pixels = nudge; }
+bool partial_nudge() { return nudge_held_pixels; }
+
 picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::ThinkInk_266_Grayscale4_MFGN& eink, Display& display) {
   const FontInfo* font_info = nullptr;
   SFT_Font* font = nullptr;
@@ -218,6 +223,8 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
       full_redraw_pending = true;
     }
 
+    eink.nudge_held_pixels = nudge_held_pixels;
+
     const FontInfo* const wanted = display.font ? display.font : fonts;
     bool font_changed = false;
     if (wanted != font_info) {
@@ -246,11 +253,16 @@ picoro::Coroutine<void> display_server(picoline::Console& console, adafruit::Thi
     if (display.customMessage()) {
       if (custom_changed || font_changed || refresh_requested || rotation_changed) {
         Display::Refresh refresh = display.customMessage()(eink, *font_info, font);
-        if (rotation_changed) {
+        const bool grayscale = eink.getMode() != adafruit::THINKINK_MONO;
+        if (rotation_changed || grayscale) {
           refresh = Display::Refresh::full;
         }
         if (refresh == Display::Refresh::full) {
           co_await withPanel(display, eink.display(true));
+          if (grayscale) {
+            // Before taking the baseline, which has to be in mono's terms.
+            eink.setInkMode(adafruit::THINKINK_MONO);
+          }
           eink.snapshotDisplayed();
           partials_since_full = 0;
         } else {

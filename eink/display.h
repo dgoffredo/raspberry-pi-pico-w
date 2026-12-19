@@ -3,7 +3,7 @@
 #include <fonts.h>
 #include <picoline.h>
 
-#include <adafruit/GFX.h>
+#include <adafruit/EPD.h>
 #include <adafruit/panels/ThinkInk_266_Grayscale4_MFGN.h>
 
 #include <libschrift/schrift.h>
@@ -60,9 +60,21 @@ public:
     // has no orientation of its own; this is GFX rotation 2, applied in
     // `EPD::drawPixel` as it maps a pixel into the frame buffer.
     bool upside_down;
+    // A rectangle in panel coordinates.
+    struct Rect {
+        int x, y, width, height;
+    };
+
     enum class Refresh { partial, full };
+
+    // Draws the screen and says how to refresh it.
+    //
+    // A message may call `eink.setInkMode` first, to draw in something other
+    // than mono. Only mono has a differential update, so a message that does
+    // this gets a full refresh regardless, and `display_server` puts the panel
+    // back into mono afterwards.
     using CustomMessage =
-        std::function<Refresh(adafruit::GFX& eink, const FontInfo& font_info, SFT_Font* font)>;
+        std::function<Refresh(adafruit::EPD& eink, const FontInfo& font_info, SFT_Font* font)>;
 
     void setCustomMessage(CustomMessage message);
     void clearCustomMessage();
@@ -113,6 +125,11 @@ private:
     bool dirty;
     bool panel_busy;
 };
+
+// Whether partial updates nudge the pixels that are not changing. See
+// `SSD1680::nudge_held_pixels`.
+void set_partial_nudge(bool nudge);
+bool partial_nudge();
 
 picoro::Coroutine<void> display_server(
     picoline::Console& console,

@@ -67,6 +67,13 @@ class SSD1680 : public EPD {
   // display(); displayPartial() maintains it automatically thereafter.
   void snapshotDisplayed();
 
+  // Whether a partial update also drives the pixels that are not changing, for
+  // a single frame, toward what the frame buffer says they are. In black and
+  // white that keeps paper and ink crisp. A grayscale picture underneath has
+  // tones that the frame buffer cannot describe, and there it may add up to
+  // visible drift.
+  bool nudge_held_pixels = true;
+
  protected:
 
   int8_t _xram_offset = 1;

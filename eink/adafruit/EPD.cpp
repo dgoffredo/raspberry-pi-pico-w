@@ -36,9 +36,13 @@
 #include <adafruit/EPD.h>
 #include <adafruit/HAL.h>
 
+#include <picoro/debug.h>
+#include <picoro/gpio.h>
+
 #include <hardware/spi.h>
 #include <pico/stdlib.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -69,7 +73,7 @@ EPD::EPD(int width, int height, async_context_t* ctx, const Pins& pins)
     const unsigned pin_DC = pins.data_command_gpio;
     const unsigned pin_RST = pins.reset_gpio;
     const unsigned pin_BUSY = pins.busy_gpio;
-    const unsigned pin_ENABLE = pins.enable_gpio;
+    const int pin_ENABLE = pins.enable_gpio;
     // The breakout has no pad for the SPI peripheral's CSn, and MISO serves
     // only its SD card and SRAM, so neither is wired.
 
@@ -103,20 +107,25 @@ EPD::EPD(int width, int height, async_context_t* ctx, const Pins& pins)
     gpio_set_dir(pin_RST, GPIO_OUT);
 
     // BUSY: input from the display (HIGH = busy). The panel drives this
-    // push-pull, so no pull is needed *while it is powered* -- but powerDown()
-    // cuts the breakout's regulator via _enable_pin, and then nothing drives
-    // the pin at all. Edge IRQs armed on a floating input produce a wakeup
-    // storm, so pull it up: the panel's driver trivially overrides a ~50k pull
-    // when powered, and the pin reads a defined level when it isn't.
+    // push-pull, so no pull is needed *while it is powered* -- but on boards
+    // with an enable pin, powerDown() cuts the breakout's regulator and then
+    // nothing drives the pin at all. Edge IRQs armed on a floating input
+    // produce a wakeup storm, so pull it up: the panel's driver trivially
+    // overrides a ~50k pull when powered, and the pin reads a defined level
+    // when it isn't. Harmless on boards that keep the panel powered.
     gpio_init(pin_BUSY);
     gpio_set_dir(pin_BUSY, GPIO_IN);
     gpio_pull_up(pin_BUSY);
 
-    // ENABLE: the Adafruit breakout board has a power regular and SRAM.
-    // Bringing the ENABLE pin low shuts off all power to the display and supporting circuitry.
-    gpio_init(pin_ENABLE);
-    gpio_put(pin_ENABLE, 1);
-    gpio_set_dir(pin_ENABLE, GPIO_OUT);
+    // ENABLE: the Adafruit breakout board (eInk Friend) has a power regulator
+    // and SRAM. Bringing the ENABLE pin low shuts off all power to the display
+    // and supporting circuitry. Boards that wire the panel directly have no
+    // such pin, and then there is nothing here to set up.
+    if (pin_ENABLE >= 0) {
+      gpio_init(unsigned(pin_ENABLE));
+      gpio_put(unsigned(pin_ENABLE), 1);
+      gpio_set_dir(unsigned(pin_ENABLE), GPIO_OUT);
+    }
 
   buffer1_size = buffer2_size = 0;
   buffer1 = buffer2 = color_buffer = black_buffer = NULL;
@@ -185,8 +194,11 @@ picoro::Coroutine<void> EPD::begin() {
 */
 /**************************************************************************/
 picoro::Coroutine<void> EPD::hardwareReset() {
-  gpio_put(_enable_pin, 1);
-  co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(1));
+  if (haveEnablePin()) {
+    // Restore power to the display, and give the regulator a moment.
+    gpio_put(unsigned(_enable_pin), 1);
+    co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(1));
+  }
 
   // TODO: redundant: pinMode(_reset_pin, OUTPUT);
   digitalWrite(_reset_pin, 1);
@@ -195,6 +207,48 @@ picoro::Coroutine<void> EPD::hardwareReset() {
   co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
   digitalWrite(_reset_pin, 1);
   co_await picoro::sleep_for(_ctx, std::chrono::milliseconds(10));
+}
+
+/**************************************************************************/
+/*!
+    @brief suspend until the BUSY pin goes low
+*/
+/**************************************************************************/
+picoro::Coroutine<void> EPD::waitForBusyLow() {
+  struct PinLow : public picoro::GPIOSubscriber {
+    async_context_t* const ctx;
+    const unsigned pin;
+    std::coroutine_handle<> continuation;
+
+    PinLow(async_context_t* ctx, unsigned pin) : ctx(ctx), pin(pin) {}
+
+    Result handle_events(std::span<const picoro::GPIOEvent> events) override {
+      if (std::ranges::any_of(events, [](const auto& event) { return event.mask & GPIO_IRQ_EDGE_FALL; })) {
+        continuation.resume(); // destroys `*this`
+        return remove_me;
+      }
+      return keep_me;
+    }
+
+    bool await_ready() {
+      picoro::gpio_subscribe(ctx, pin, *this);
+      const bool ready = !digitalRead(pin);
+      if (ready) {
+        picoro::gpio_unsubscribe(pin, *this);
+      }
+      return ready;
+    }
+
+    void await_suspend(std::coroutine_handle<> then) {
+      continuation = then;
+    }
+
+    void await_resume() {}
+  };
+
+  picoro::debug("Waiting for busy pin to go low.\n");
+  co_await PinLow(_ctx, _busy_pin);
+  picoro::debug("Busy pin went low.\n");
 }
 
 /**************************************************************************/

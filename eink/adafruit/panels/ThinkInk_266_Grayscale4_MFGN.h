@@ -132,13 +132,36 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     ti_266mfgn_gray4_init_code[kGray4BorderIndex] = v;
   }
 
-  // Select the grayscale waveform used by the next display(). The flush-stripped
-  // LUT paints 4 levels from a white baseline with no flash (see the LUT above);
-  // the normal LUT is the full flushing refresh. Only meaningful in GRAYSCALE4.
+  // The flush-stripped grayscale LUT above paints 4 levels from a white
+  // baseline with no flash; the normal LUT is the full flushing refresh. Only
+  // meaningful in GRAYSCALE4.
   // void begin(thinkinkmode_t mode = THINKINK_GRAYSCALE4) {
   picoro::Coroutine<void> begin(thinkinkmode_t mode = THINKINK_MONO) {
     co_await SSD1680::begin();
 
+    setInkMode(mode);
+
+    setRotation(0);
+
+    co_await powerDown();
+  }
+
+  // Everything that distinguishes the two ink modes -- and nothing that does
+  // not, so a caller can switch modes mid-drawing without disturbing the
+  // rotation or having to `co_await` anything. See `EPD::setInkMode`.
+  //
+  // With one exception: this panel's two modes use opposite polarity in
+  // `buffer1` (paper is 0 in grayscale and 1 in mono), so switching between
+  // them inverts it. That keeps paper paper and ink ink, which is what lets a
+  // mono differential update follow a grayscale refresh: the baseline has to
+  // say, in mono's terms, what is on the glass. The two middle tones have no
+  // mono encoding. Light comes out as ink and dark as paper, which is harmless
+  // for as long as nothing is drawn over them.
+  //
+  // Going the other way `buffer2` is stale, so a grayscale picture has to
+  // start from a cleared buffer.
+  void setInkMode(thinkinkmode_t mode) override {
+    const bool was_inverted = blackInverted;
     inkmode = mode; // Preserve ink mode for ImageReader or others
 
     // Column offset ("colstart" in CircuitPython) into the controller's source
@@ -171,6 +194,9 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
     } else if (mode == THINKINK_MONO) {
       _xram_offset = 0; // mono maps the visible window from byte 0 (no top bar)
       _epd_init_code = ti_266mfgn_monofull_init_code;
+      // No LUT of our own; the update value below fetches the panel's. This
+      // also drops the grayscale LUT on the way back from THINKINK_GRAYSCALE4.
+      _epd_lut_code = nullptr;
       //_epd_lut_code = ti_266mfgn_monofull_lut_code;
       //_epd_partial_init_code = ti_266mfgn_monopart_init_code;
       //_epd_partial_lut_code = ti_266mfgn_monopart_lut_code;
@@ -188,9 +214,11 @@ class ThinkInk_266_Grayscale4_MFGN : public SSD1680 {
       default_refresh_delay = 1000;
     }
 
-    setRotation(0);
-
-    co_await powerDown();
+    if (blackInverted != was_inverted) {
+      for (uint32_t i = 0; i < buffer1_size; ++i) {
+        buffer1[i] = ~buffer1[i];
+      }
+    }
   }
 };
 
