@@ -31,7 +31,8 @@ set(FONT_TEXT " !,0123456789.-%CO₂°:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmno
 add_font(font_comic_sans_bold
         OUTPUT fonts/comic-sans-bold.inc
         SOURCE "/usr/share/fonts/truetype/msttcorefonts/Comic_Sans_MS_Bold.ttf"
-        GLYPHS "${FONT_TEXT}")
+        GLYPHS "${FONT_TEXT}"
+        KERNING cmake/kerning/comic-sans-bold.txt)
 
 add_font(font_ubuntu_bold
         OUTPUT fonts/ubuntu-bold.inc
@@ -52,7 +53,8 @@ add_font(font_lato_light
 add_font(font_purisa
         OUTPUT fonts/purisa.inc
         SOURCE "/usr/share/fonts/truetype/tlwg/Purisa.ttf"
-        GLYPHS "${FONT_TEXT}")
+        GLYPHS "${FONT_TEXT}"
+        KERNING cmake/kerning/purisa.txt)
 
 add_font(font_noto_serif_regular
         OUTPUT fonts/noto-serif-regular.inc

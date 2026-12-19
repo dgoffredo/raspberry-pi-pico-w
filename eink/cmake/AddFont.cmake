@@ -8,6 +8,8 @@
 #            GLYPHS  <text>           # characters to keep in the subset
 #            [WEIGHT <n>]             # wght axis to pin (default 400); variable
 #                                     #   fonts only -- ignored for static fonts
+#            [KERNING <file>]         # pairs for a font that defines no kerning;
+#                                     #   see gpos2kern.py
 #            [SYMBOL <identifier>])   # C++ array name in the header (default <name>)
 #
 # Creates an INTERFACE library target <name>. A consumer that links it --
@@ -36,7 +38,7 @@ endif()
 set(_ADD_FONT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 function(add_font name)
-  cmake_parse_arguments(PARSE_ARGV 1 FONT "" "OUTPUT;SOURCE;GLYPHS;WEIGHT;SYMBOL" "")
+  cmake_parse_arguments(PARSE_ARGV 1 FONT "" "OUTPUT;SOURCE;GLYPHS;WEIGHT;KERNING;SYMBOL" "")
 
   if(NOT FONT_OUTPUT)
     message(FATAL_ERROR "add_font(${name}): OUTPUT is required")
@@ -52,6 +54,10 @@ function(add_font name)
   endif()
   if(NOT FONT_SYMBOL)
     set(FONT_SYMBOL "${name}")
+  endif()
+
+  if(FONT_KERNING)
+    get_filename_component(FONT_KERNING "${FONT_KERNING}" ABSOLUTE)
   endif()
 
   set(inc "${CMAKE_CURRENT_BINARY_DIR}/${FONT_OUTPUT}")
@@ -91,11 +97,11 @@ function(add_font name)
             COMMAND "${FONTTOOLS_EXE}" varLib.instancer "${ttf}.var.tmp"
                     "wght=${FONT_WEIGHT}" "wdth=100" -o "${ttf}.gpos.tmp"
             COMMAND "${Python3_EXECUTABLE}" "${_ADD_FONT_DIR}/gpos2kern.py"
-                    "${ttf}.gpos.tmp" "${ttf}.tmp"
+                    "${ttf}.gpos.tmp" "${ttf}.tmp" ${FONT_KERNING}
             COMMAND "${CMAKE_COMMAND}" -E rename "${ttf}.tmp" "${ttf}"
             COMMAND "${CMAKE_COMMAND}" -E rm -f "${ttf}.var.tmp" "${ttf}.gpos.tmp"
             DEPENDS "${FONT_SOURCE}" "${_ADD_FONT_DIR}/AddFont.cmake"
-                    "${_ADD_FONT_DIR}/gpos2kern.py"
+                    "${_ADD_FONT_DIR}/gpos2kern.py" ${FONT_KERNING}
             COMMENT "Font ${name}: subset + instance (variable) -> ${FONT_OUTPUT}.ttf"
             VERBATIM)
   else()
@@ -106,11 +112,11 @@ function(add_font name)
             COMMAND "${FONTTOOLS_EXE}" subset "${FONT_SOURCE}" "--text=${FONT_GLYPHS}"
                     "--output-file=${ttf}.gpos.tmp"
             COMMAND "${Python3_EXECUTABLE}" "${_ADD_FONT_DIR}/gpos2kern.py"
-                    "${ttf}.gpos.tmp" "${ttf}.tmp"
+                    "${ttf}.gpos.tmp" "${ttf}.tmp" ${FONT_KERNING}
             COMMAND "${CMAKE_COMMAND}" -E rename "${ttf}.tmp" "${ttf}"
             COMMAND "${CMAKE_COMMAND}" -E rm -f "${ttf}.gpos.tmp"
             DEPENDS "${FONT_SOURCE}" "${_ADD_FONT_DIR}/AddFont.cmake"
-                    "${_ADD_FONT_DIR}/gpos2kern.py"
+                    "${_ADD_FONT_DIR}/gpos2kern.py" ${FONT_KERNING}
             COMMENT "Font ${name}: subset (static) -> ${FONT_OUTPUT}.ttf"
             VERBATIM)
   endif()

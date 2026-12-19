@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Rewrite a font's kerning from its "GPOS" table into an old "kern" table.
 
-usage: gpos2kern.py INPUT.ttf OUTPUT.ttf
+usage: gpos2kern.py INPUT.ttf OUTPUT.ttf [PAIRS.txt]
 
 libschrift reads only "kern", and most fonts have only "GPOS". This handles
 plain pair adjustment, which is where fonts keep the kerning of Latin letters.
 It then drops the layout tables, which nothing on the device reads.
+
+PAIRS.txt is kerning for a font that has none. Each line is a pair of characters
+and an adjustment in thousandths of an em, e.g. "AY -47".
 
 Run it on a font that has already been subsetted, or else there may be more
 pairs than fit in the table.
@@ -54,7 +57,36 @@ def lookup_pairs(lookup, glyphs):
     return pairs
 
 
-def main(source, destination):
+def read_pairs(path, font):
+    glyphs = font.getBestCmap()
+    units = font["head"].unitsPerEm
+    pairs = {}
+    with open(path, encoding="utf-8") as file:
+        for line in file:
+            if line.startswith("#") or not line.strip():
+                continue
+            (left, right), value = line.split()
+            pair = glyphs.get(ord(left)), glyphs.get(ord(right))
+            if None not in pair:
+                pairs[pair] = round(int(value) * units / 1000)
+    return pairs
+
+
+def set_kerning(font, pairs):
+    pairs = {pair: value for pair, value in pairs.items() if value != 0}
+    if not pairs:
+        return
+    subtable = KernTable_format_0()
+    subtable.version = 0
+    subtable.coverage = 1  # horizontal
+    subtable.tupleIndex = None
+    subtable.kernTable = pairs
+    font["kern"] = newTable("kern")
+    font["kern"].version = 0
+    font["kern"].kernTables = [subtable]
+
+
+def main(source, destination, pairs_path=None):
     font = TTFont(source)
     if "GPOS" in font:
         total = {}
@@ -62,16 +94,11 @@ def main(source, destination):
         for lookup in lookups:
             for pair, value in lookup_pairs(lookup, font.getGlyphOrder()).items():
                 total[pair] = total.get(pair, 0) + value
-        total = {pair: value for pair, value in total.items() if value != 0}
-        if total:
-            subtable = KernTable_format_0()
-            subtable.version = 0
-            subtable.coverage = 1  # horizontal
-            subtable.tupleIndex = None
-            subtable.kernTable = total
-            font["kern"] = newTable("kern")
-            font["kern"].version = 0
-            font["kern"].kernTables = [subtable]
+        set_kerning(font, total)
+    if pairs_path is not None:
+        if "kern" in font:
+            sys.exit(f"{source} has kerning of its own, so it does not need {pairs_path}")
+        set_kerning(font, read_pairs(pairs_path, font))
     for tag in ("GPOS", "GSUB", "GDEF"):
         if tag in font:
             del font[tag]
