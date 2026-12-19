@@ -44,8 +44,10 @@ constexpr int kFooterGap = 12;
 // they are the units that say something.
 constexpr double kFooterUnitScale = 0.62;
 constexpr double kFooterMeridiemScale = 0.72;
-// The same, but for the large value, and relative to `Theme::unitCap`.
+// The same, but for the large value, and relative to `Theme::unitCap`. "ppm" is
+// in lowercase, so it needs more to look as large.
 constexpr double kMeridiemScale = 1.2;
+constexpr double kPpmScale = 1.4;
 
 // Slack on the fields of a face whose digits differ in width, where measuring
 // each digit repeated is only a close bound.
@@ -257,6 +259,8 @@ ValueSlot fit_hero(SFT_Font* numerals, SFT_Font* labels, const Theme& theme, Emp
   slot.unitSize = size_for_cap(labels, theme.unitCap, layout_for(theme));
   if (what == Emphasis::Time) {
     slot.unitSize *= kMeridiemScale;
+  } else if (what == Emphasis::Co2) {
+    slot.unitSize *= kPpmScale;
   }
   const int unit = unit_width(labels, what, time_format, slot.unitSize, theme);
   const int extra = unit ? unit + kUnitGap : 0;
