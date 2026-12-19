@@ -18,7 +18,7 @@ constexpr unsigned mono[] = {adafruit::EPD_WHITE, adafruit::EPD_BLACK};
 
 constexpr int kPartialsPerFull = 20;
 
-std::uint8_t settle_frames = 1;
+std::uint8_t settle_frames = 2;
 
 template <typename T>
 picoro::Coroutine<T> withPanel(Display& display, picoro::Coroutine<T> inner)

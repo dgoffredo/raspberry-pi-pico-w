@@ -74,7 +74,7 @@ class SSD1680 : public EPD {
   // It never touches pixels laid down by a grayscale refresh and not drawn over
   // since: they have tones that this would push to black or white, and within
   // twenty updates it does. See `anyProtected`.
-  uint8_t settle_frames = 1;
+  uint8_t settle_frames = 2;
 
  protected:
 
