@@ -75,10 +75,10 @@ target_include_directories(acetimec SYSTEM PUBLIC
 # That is correct, but -O3 makes the bound a constant and the warning fires.
 target_compile_options(acetimec PRIVATE -Wno-stringop-truncation)
 
-add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
+add_executable(eink eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp settings.cpp timezone.cpp libschrift/schrift.c)
 
 # Enable stricter warnings for our C++ code only.
-set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp picoline.cpp settings.cpp timezone.cpp
+set_source_files_properties(eink.cpp banner.cpp display.cpp ds3231.cpp font_select.cpp hybrid_test.cpp picoline.cpp settings.cpp timezone.cpp
         PROPERTIES COMPILE_OPTIONS "-Wextra;-pedantic")
 
 # add_executable(eink troubleshoot.cpp)

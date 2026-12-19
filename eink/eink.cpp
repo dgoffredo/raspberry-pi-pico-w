@@ -3,6 +3,7 @@
 #include <display.h>
 #include <ds3231.h>
 #include <font_select.h>
+#include <hybrid_test.h>
 #include <peripherals.h>
 #include <picoline.h>
 #include <settings.h>
@@ -261,6 +262,9 @@ void print_help(picoline::Console& console) {
     "set sensor log <on|off>  the routine per-reading lines; errors always print\n"
     "show rotation\n"
     "set rotation <0|180>   turn the picture 180 degrees to read the box upside down\n"
+    "show partial nudge\n"
+    "set partial nudge <on|off>  whether partial updates touch unchanged pixels\n"
+    "test hybrid [n]        n partial updates (default 100) over a grayscale picture\n"
     "display banner         show \"Plug me in!\" alone on the screen\n"
     "display blank          blank the screen to white\n"
     "display default        resume showing the sensor and clock readout\n"
@@ -311,6 +315,8 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
   constexpr std::string_view set_font = "set font ";
   constexpr std::string_view set_rotation = "set rotation ";
   constexpr std::string_view set_sensor_log = "set sensor log ";
+  constexpr std::string_view set_partial_nudge_ = "set partial nudge ";
+  constexpr std::string_view test_hybrid = "test hybrid ";
 
   if (line == "help" || line == "?") {
     print_help(console);
@@ -395,6 +401,29 @@ void handle_command(async_context_t* ctx, picoline::Console& console, DS3231& cl
       return;
     }
     console.printf("%s\n", sensor_log_enabled ? "on" : "off");
+  } else if (line == "show partial nudge") {
+    console.printf("%s\n", partial_nudge() ? "on" : "off");
+  } else if (line.starts_with(set_partial_nudge_)) {
+    const auto suffix = line.substr(set_partial_nudge_.size());
+    if (suffix == "on") {
+      set_partial_nudge(true);
+    } else if (suffix == "off") {
+      set_partial_nudge(false);
+    } else {
+      console.printf("expected on or off\n");
+      return;
+    }
+    console.printf("%s\n", partial_nudge() ? "on" : "off");
+  } else if (line == "test hybrid") {
+    hybrid_test(ctx, console, display, 100).detach();
+  } else if (line.starts_with(test_hybrid)) {
+    std::ispanstream stream(line.substr(test_hybrid.size()));
+    int partials;
+    if (!(stream >> partials) || partials < 1 || partials > 999) {
+      console.printf("expected a count from 1 to 999\n");
+      return;
+    }
+    hybrid_test(ctx, console, display, partials).detach();
   } else if (line == "show rotation") {
     console.printf("%d\n", display.upside_down ? 180 : 0);
   } else if (line.starts_with(set_rotation)) {
